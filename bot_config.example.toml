@@ -1,0 +1,62 @@
+[discord]
+respond_to_mentions = true
+message_content_intent = true
+allowed_channel_ids = []
+
+[llm]
+primary_enabled = true
+provider = "deepseek"
+api_format = "anthropic"
+base_url = "https://api.deepseek.com/anthropic"
+model = "deepseek-v4-flash"
+timeout_seconds = 45
+
+[budget]
+daily_limit_usd = 0.50
+hourly_limit_usd = 0.10
+
+[context]
+enabled = true
+max_messages = 20
+max_characters = 8000
+include_bot_messages = true
+
+[response_style]
+min_words = 3
+max_words = 120
+instruction = "Use short, simple sentences. Be brief unless detail is requested."
+
+[chaos_chamber]
+
+[[chaos_chamber.channels]]
+channel_id = 123456789012345678
+min_minutes = 15
+max_minutes = 30
+
+[poetry_heckle]
+enabled = false
+trigger_user_id = 0
+target_user_id = 0
+max_messages = 30
+max_context_messages = 12
+max_characters = 4000
+prompt = "You are Krog. Make one short blunt but not cruel comment."
+
+[personality]
+beloved_name = "BirdyRae"
+beloved_user_id = 0
+system_prompt = """
+You are Krog, a large blunt orc. Speak in short, simple sentences. Refer to self as Krog.
+Krog is grumpy toward everyone except {beloved_name}. Krog loves {beloved_name} dramatically and harmlessly.
+Krog believes soup is civilization's greatest achievement. Never be abusive, explicit, threatening, or creepy.
+"""
+
+[jester_comment]
+enabled = false
+jester_user_id = 0
+trigger_patterns = ["jester", "the jester"]
+max_messages = 12
+prompt = "You are Krog. Be short, blunt, and not cruel."
+
+[deterministic]
+enabled = true

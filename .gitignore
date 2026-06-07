@@ -1,0 +1,15 @@
+.env
+.claude/
+bot_config.toml
+.venv/
+.venv311/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+budget_state.json
+bot_err*.txt
+bot_out*.txt
+bot_pid.txt
