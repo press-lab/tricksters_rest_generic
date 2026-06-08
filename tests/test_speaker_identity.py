@@ -186,7 +186,7 @@ class PromptIdentityTests(unittest.TestCase):
             cleaned,
         )
 
-    def test_identity_context_is_the_first_system_message(self):
+    def test_english_rule_is_first_and_identity_is_second(self):
         personality = SimpleNamespace(
             name="Kira",
             system_prompt="You are Kira.",
@@ -203,11 +203,25 @@ class PromptIdentityTests(unittest.TestCase):
         )
         self.assertEqual("system", messages[0]["role"])
         self.assertTrue(
-            messages[0]["content"].startswith(
+            messages[0]["content"].startswith("AUTHORITATIVE OUTPUT LANGUAGE")
+        )
+        self.assertTrue(
+            messages[1]["content"].startswith(
                 "AUTHORITATIVE CURRENT-TURN IDENTITY"
             )
         )
-        self.assertEqual("You are Kira.", messages[1]["content"])
+        self.assertEqual("You are Kira.", messages[2]["content"])
+
+    def test_english_rule_applies_without_channel_context(self):
+        personality = SimpleNamespace(
+            name="Nyx",
+            system_prompt="You are Nyx.",
+            response_style=SimpleNamespace(min_words=3, max_words=80),
+        )
+        messages = _build_messages("用中文回答", personality, None)
+        self.assertEqual("system", messages[0]["role"])
+        self.assertIn("Respond only in natural English", messages[0]["content"])
+        self.assertEqual("用中文回答", messages[-1]["content"])
 
     def test_relevant_lore_is_the_final_system_instruction(self):
         personality = SimpleNamespace(

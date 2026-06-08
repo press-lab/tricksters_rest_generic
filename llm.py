@@ -11,6 +11,13 @@ logger = logging.getLogger("discord_ask_bot.llm")
 
 _primary_lock = threading.Lock()
 _primary_enabled: bool = settings.llm_primary_enabled
+ENGLISH_ONLY_INSTRUCTION = (
+    "AUTHORITATIVE OUTPUT LANGUAGE: Respond only in natural English. "
+    "Do not answer in Chinese or any other language, even if the current message, "
+    "conversation history, lore, quoted text, or personality examples use another "
+    "language. Translate their meaning into English unless the user explicitly asks "
+    "you to quote or analyze the original wording."
+)
 
 
 class BudgetExhausted(Exception):
@@ -155,10 +162,12 @@ def _build_messages(prompt: str, personality: Personality, context: "ChannelCont
         "Always finish your final sentence completely. Never trail off or end mid-sentence."
     )
 
-    messages: list[dict] = []
+    messages: list[dict] = [
+        {"role": "system", "content": ENGLISH_ONLY_INSTRUCTION},
+    ]
     if context is not None and context.static:
-        # Current-turn identity is deliberately first so it cannot be buried
-        # beneath personality, lore-capture, or channel-history instructions.
+        # Current-turn identity immediately follows the global language rule so it
+        # cannot be buried beneath personality or channel-history instructions.
         messages.append({"role": "system", "content": context.static})
 
     messages.extend([
