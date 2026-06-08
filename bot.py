@@ -12,7 +12,7 @@ from config import settings, Personality
 from deterministic import get_deterministic_response
 import lore as lore_module
 from errors import get_user_error_message
-from llm import ask_llm, BudgetExhausted
+from llm import ask_llm, ask_llm_raw, BudgetExhausted
 
 # Per-channel timestamp of last bot response.
 # Used by chaos_chamber_loop to avoid interrupting active conversations.
@@ -34,6 +34,62 @@ def record_bot_response(channel_id: int) -> None:
 def record_chaos_activity(channel_id: int) -> None:
     """Record that a user message arrived in a chaos channel. Used by the chaos timer only."""
     _chaos_last_activity[channel_id] = time.monotonic()
+
+
+def make_lore_source(
+    kind: str,
+    text: str,
+    *,
+    channel=None,
+    message_id: int | None = None,
+    author=None,
+) -> lore_module.LoreSource | None:
+    text = text.strip()
+    if not text:
+        return None
+    return lore_module.LoreSource.single(
+        kind,
+        text,
+        message_id=message_id,
+        channel_id=getattr(channel, "id", None),
+        author_id=getattr(author, "id", None),
+        author_name=(
+            getattr(author, "display_name", None) or str(author)
+            if author is not None
+            else None
+        ),
+    )
+
+
+async def capture_lore_from_source(
+    personality: Personality,
+    source: lore_module.LoreSource,
+) -> None:
+    try:
+        extraction_prompt = lore_module.build_live_extraction_prompt(
+            source,
+            personality.lore_cards,
+            personality.name,
+        )
+        extraction_response = await asyncio.to_thread(ask_llm_raw, extraction_prompt)
+        proposals = lore_module.parse_extraction_response(extraction_response)
+        if not proposals:
+            return
+        stored = lore_module.store_proposals(
+            proposals,
+            personality.name,
+            source=source,
+        )
+        logger.info(
+            "Dedicated lore extraction %s: %d proposal(s), %d stored",
+            personality.name,
+            len(proposals),
+            stored,
+        )
+    except BudgetExhausted:
+        logger.info("Skipping lore extraction for %s: budget unavailable", personality.name)
+    except Exception:
+        logger.exception("Dedicated lore extraction failed for %s", personality.name)
 
 
 @asynccontextmanager
@@ -103,7 +159,20 @@ def _make_personality_cmd(p: Personality):
             return
         logger.info("/%s from %s: %s", p.name.lower(), interaction.user, message)
         await interaction.response.defer(thinking=True)
-        response = await get_response(message, p, interaction.channel, current_author=interaction.user)
+        response = await get_response(
+            message,
+            p,
+            interaction.channel,
+            current_message_id=interaction.id,
+            current_author=interaction.user,
+            lore_source=make_lore_source(
+                "slash_command",
+                message,
+                channel=interaction.channel,
+                message_id=interaction.id,
+                author=interaction.user,
+            ),
+        )
         for chunk in split_discord_message(prepare_for_discord(response, p)):
             await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
         record_bot_response(interaction.channel_id)
@@ -169,7 +238,20 @@ async def ask(interaction: discord.Interaction, prompt: str) -> None:
         return
     await interaction.response.defer(thinking=True)
 
-    response = await get_response(prompt, personality, interaction.channel, current_author=interaction.user)
+    response = await get_response(
+        prompt,
+        personality,
+        interaction.channel,
+        current_message_id=interaction.id,
+        current_author=interaction.user,
+        lore_source=make_lore_source(
+            "slash_command",
+            prompt,
+            channel=interaction.channel,
+            message_id=interaction.id,
+            author=interaction.user,
+        ),
+    )
 
     for chunk in split_discord_message(prepare_for_discord(response, personality)):
         await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
@@ -295,6 +377,7 @@ async def on_message(message: discord.Message) -> None:
         message.mentions,
         bot_user_id=bot.user.id,
     )
+    current_user_lore_text = prompt.strip()
 
     # Trigger-user gate: if the personality has a restricted user list, silently ignore others
     if personality.trigger_users:
@@ -360,6 +443,13 @@ async def on_message(message: discord.Message) -> None:
             message.channel,
             current_message_id=message.id,
             current_author=message.author,
+            lore_source=make_lore_source(
+                "discord_message",
+                current_user_lore_text,
+                channel=message.channel,
+                message_id=message.id,
+                author=message.author,
+            ),
         )
 
     for chunk in split_discord_message(prepare_for_discord(response, personality)):
@@ -455,6 +545,7 @@ async def get_response(
     channel: discord.abc.Messageable | None = None,
     current_message_id: int | None = None,
     current_author: discord.abc.User | None = None,
+    lore_source: lore_module.LoreSource | None = None,
 ) -> str:
     deterministic_response = get_deterministic_response(prompt)
     if deterministic_response:
@@ -483,7 +574,18 @@ async def get_response(
 
     try:
         response = await generate_clean_llm_response(llm_prompt, personality, ctx)
-        return lore_module.strip_and_store(response, personality.name)
+        if lore_source is None and current_author is not None:
+            lore_source = make_lore_source(
+                "discord_message",
+                prompt,
+                channel=channel,
+                message_id=current_message_id,
+                author=current_author,
+            )
+        visible_response, _ = lore_module.strip_lore_tags(response)
+        if lore_source is not None:
+            await capture_lore_from_source(personality, lore_source)
+        return visible_response
     except BudgetExhausted:
         logger.warning("Budget exhausted on main response path")
         return get_budget_exhausted_message(personality)
@@ -899,7 +1001,8 @@ async def get_chaos_chamber_response(channel: discord.abc.Messageable, character
     ctx = await get_channel_context(channel, personality)
     try:
         response = await generate_clean_llm_response("Say something.", personality, ctx)
-        return lore_module.strip_and_store(response, personality.name), personality
+        visible_response, _ = lore_module.strip_lore_tags(response)
+        return visible_response, personality
     except BudgetExhausted:
         logger.warning("Budget exhausted on chaos chamber path — skipping post")
         return get_budget_exhausted_message(personality), personality
@@ -1210,7 +1313,16 @@ async def trigger_terminal_prompt(
         remaining_prompt,
     )
     async with optional_typing(channel):
-        response = await get_response(remaining_prompt, personality, channel)
+        response = await get_response(
+            remaining_prompt,
+            personality,
+            channel,
+            lore_source=make_lore_source(
+                "terminal",
+                remaining_prompt,
+                channel=channel,
+            ),
+        )
 
     if not post_to_discord:
         logger.info("Terminal preview response:\n%s", response)
@@ -1242,11 +1354,26 @@ async def find_lore_in_channel(channel_id: int, character_name: str, max_message
     logger.info("lore find: fetching up to %d messages from %s for %s", max_messages, channel_label(channel_id), personality.name)
 
     messages: list[str] = []
+    source_items: list[lore_module.LoreEvidence] = []
     async for msg in channel.history(limit=max_messages):
         if msg.author.bot:
             continue
-        messages.append(f"{msg.author.display_name} (id:{msg.author.id}): {clean_message_content(msg.content)}")
+        cleaned_content = clean_message_content(msg.content)
+        messages.append(
+            f"[message_id:{msg.id}] {msg.author.display_name} "
+            f"(user_id:{msg.author.id}): {cleaned_content}"
+        )
+        source_items.append(
+            lore_module.LoreEvidence(
+                text=cleaned_content,
+                message_id=msg.id,
+                channel_id=channel_id,
+                author_id=msg.author.id,
+                author_name=msg.author.display_name,
+            )
+        )
     messages.reverse()
+    source_items.reverse()
 
     if not messages:
         logger.info("lore find: no non-bot messages found")
@@ -1286,7 +1413,14 @@ async def find_lore_in_channel(channel_id: int, character_name: str, max_message
         logger.exception("lore find: user profile pass failed")
 
     if total_proposals:
-        stored = lore_module.store_proposals(total_proposals, personality.name)
+        stored = lore_module.store_proposals(
+            total_proposals,
+            personality.name,
+            source=lore_module.LoreSource(
+                kind="channel_scan",
+                items=tuple(source_items),
+            ),
+        )
         logger.info(
             "lore find done: %d card(s) found, %d stored for %s",
             len(total_proposals), stored, personality.name,

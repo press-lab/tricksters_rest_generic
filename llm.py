@@ -6,7 +6,6 @@ from openai import OpenAI
 
 import budget
 from config import settings, Personality
-from lore import LORE_CAPTURE_INSTRUCTION
 
 logger = logging.getLogger("discord_ask_bot.llm")
 
@@ -129,7 +128,15 @@ def _completion_result(response) -> tuple[str, int | None, int | None]:
 
 
 def ask_llm_raw(prompt: str) -> str:
-    """Direct LLM call for extraction tasks. No personality system prompt, no budget check."""
+    """Direct LLM call for extraction tasks with the normal runtime budget guard."""
+    if not get_primary_enabled():
+        raise BudgetExhausted("LLM disabled at runtime")
+    over, reason = budget.is_over_budget(
+        settings.budget_daily_limit_usd,
+        settings.budget_hourly_limit_usd,
+    )
+    if over:
+        raise BudgetExhausted(reason)
     messages = [{"role": "user", "content": prompt}]
     response = _create_completion(messages)
     text, input_tokens, output_tokens = _completion_result(response)
@@ -158,7 +165,6 @@ def _build_messages(prompt: str, personality: Personality, context: "ChannelCont
         {"role": "system", "content": personality.system_prompt},
         {"role": "system", "content": f"Do not start your response with your name or any label. Do not write '{personality.name}:' or '**{personality.name}:**'. Speak directly."},
         {"role": "system", "content": response_style},
-        {"role": "system", "content": LORE_CAPTURE_INSTRUCTION},
     ])
 
     if context is not None and getattr(context, "lore", ""):

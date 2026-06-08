@@ -99,6 +99,7 @@ class Settings:
     context_max_characters: int
     context_include_bot_messages: bool
     chaos_chamber_channels: tuple[ChaosChannel, ...]
+    lore_trusted_update_user_ids: frozenset[int]
 
 
 def required(name: str) -> str:
@@ -125,6 +126,7 @@ def load_settings() -> Settings:
     context_config = config.get("context", {})
     chaos_config = config.get("chaos_chamber", {})
     personality_config = config.get("personality", {})
+    lore_config = config.get("lore", {})
 
     provider = llm_config.get("provider", "deepseek").lower()
     if provider not in PROVIDER_DEFAULTS:
@@ -180,6 +182,11 @@ def load_settings() -> Settings:
         context_max_characters=int(context_config.get("max_characters", 8000)),
         context_include_bot_messages=bool(context_config.get("include_bot_messages", False)),
         chaos_chamber_channels=load_chaos_channels(chaos_config),
+        lore_trusted_update_user_ids=frozenset(
+            int(user_id)
+            for user_id in lore_config.get("trusted_update_user_ids", [])
+            if str(user_id).strip()
+        ),
     )
 
 

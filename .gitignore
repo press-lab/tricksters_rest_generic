@@ -12,6 +12,10 @@ __pycache__/
 budget_state.json
 relationship_state.json
 lore_scrapes/
+lore_audit.jsonl
+lore_audit.jsonl.lock
+lore_backups/
+personalities/*.lock
 bot_err*.txt
 bot_out*.txt
 bot_pid.txt

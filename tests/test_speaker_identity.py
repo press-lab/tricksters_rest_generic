@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from bot import clean_message_content, get_channel_context, resolve_discord_mentions
 from config import LoreCard, Personality, ResponseStyle
@@ -102,6 +103,26 @@ class SpeakerLoreTests(unittest.TestCase):
         )
         self.assertIn("AUTHORITATIVE RELEVANT LORE", context)
         self.assertIn("Krog is engaged to BirdyRae.", context)
+
+    def test_trusted_explicit_correction_withholds_conflicting_world_lore(self):
+        engagement = LoreCard(
+            title="BirdyRae Canon",
+            triggers=("engaged", "engagement"),
+            content="Krog is not engaged to BirdyRae.",
+        )
+        with patch(
+            "config.settings",
+            SimpleNamespace(lore_trusted_update_user_ids=frozenset({999})),
+        ):
+            context = build_lore_context(
+                full_text="Actually, Krog is engaged to BirdyRae.",
+                prompt="Actually, Krog is engaged to BirdyRae.",
+                current_author_id=999,
+                cards=(engagement,),
+                personality_name="Krog",
+            )
+        self.assertIn("AUTHORITATIVE TRUSTED CORRECTION", context)
+        self.assertNotIn("Krog is not engaged", context)
 
 
 class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
@@ -208,6 +229,18 @@ class PromptIdentityTests(unittest.TestCase):
             message["content"] for message in messages if message["role"] == "system"
         ]
         self.assertEqual(context.lore, system_messages[-1])
+
+    def test_character_prompt_does_not_include_lore_capture_instruction(self):
+        personality = SimpleNamespace(
+            name="Krog",
+            system_prompt="You are Krog.",
+            response_style=SimpleNamespace(min_words=3, max_words=80),
+        )
+        messages = _build_messages("Hello", personality, None)
+        system_text = "\n".join(
+            message["content"] for message in messages if message["role"] == "system"
+        )
+        self.assertNotIn("LORE CAPTURE", system_text)
 
 
 if __name__ == "__main__":

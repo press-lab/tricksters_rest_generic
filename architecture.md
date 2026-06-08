@@ -7,7 +7,8 @@
 | `bot.py` | Discord client, slash commands, mention handler, chaos chamber loop, terminal command loop, lore scan |
 | `config.py` | Loads `.env` and `bot_config.toml`, produces `Settings` and `Personality` dataclasses |
 | `llm.py` | Sends messages to DeepSeek via Anthropic or OpenAI client, tracks spend |
-| `lore.py` | Trigger matching, immediate lore capture and write-back, extraction prompts |
+| `lore.py` | Trigger matching, capture-tag parsing, extraction prompts |
+| `lore_store.py` | Source validation, duplicate resolution, audit journal, backups, and TOML write-back |
 | `budget.py` | Enforces hourly and daily spend limits against `budget_state.json` |
 | `deterministic.py` | Pattern-matched static responses that bypass the LLM entirely |
 | `errors.py` | Maps provider exceptions to user-facing messages |
@@ -38,13 +39,19 @@ For each response:
 
 ## Lore capture pipeline
 
-Every LLM call includes a hidden instruction to emit `<lore title="..." triggers="..." content="..."/>` tags at the end of the response when genuinely new information is encountered. After each LLM response:
+Character responses and lore extraction are separate LLM calls. The character produces only the visible reply. A conservative factual extractor receives the current human source message and existing card list:
 
-1. `strip_and_store()` in `lore.py` extracts any well-formed tags using a strict regex.
-2. Additional passes strip malformed/unclosed tags, `[LORE CAPTURE]` markers, and `<thought>`/`<memory>` tags.
-3. Valid cards are written directly to the character's `_lore.toml` file.
-4. A matching title updates the existing card; a new title creates a card.
-5. The personality's in-memory lore is reloaded immediately, so no bot restart is required.
+1. `build_live_extraction_prompt()` asks for one evidence-grounded `<lore .../>` tag or `NO_LORE`.
+2. The extraction call uses the same runtime enable switch and hourly/daily budget guard as character responses.
+3. `strip_lore_tags()` still removes accidental tags or hidden reasoning from visible character responses.
+4. Each candidate must include an exact `evidence` quote from the human source message.
+5. `lore_store.py` rejects candidates without a trusted source, exact evidence, schema validity, grounding overlap, or safe UPDATE target.
+6. Accepted cards are written directly to the character's `_lore.toml` file under a cross-process file lock.
+7. New grounded cards can be created by any human source. Modifying an existing card requires a user ID configured under `[lore].trusted_update_user_ids` or a local terminal source.
+8. A matching title updates the existing card; near-duplicates merge into the existing card; ambiguous matches are rejected.
+9. Before each write, the old lore file is backed up under `lore_backups/`.
+10. Each accepted, unchanged, or rejected proposal is appended to `lore_audit.jsonl` with source metadata.
+11. The personality's in-memory lore is reloaded immediately, so no bot restart is required.
 
 ## Lore find
 
@@ -52,7 +59,7 @@ Every LLM call includes a hidden instruction to emit `<lore title="..." triggers
 - **World pass**: extracts named entities (NPCs, places, objects, recurring bits).
 - **Profile pass**: extracts user behavior profiles keyed by display name and Discord ID.
 
-Results are written directly to the personality's lore file and loaded immediately. Raw message history is saved to `lore_scrapes/` as a timestamped text file.
+Results are validated the same way as live captures. Each extraction must include `source_message_id` and an exact evidence quote from that message before it can write. Raw message history is saved to `lore_scrapes/` as a timestamped text file.
 
 ## Overused-bit filter
 

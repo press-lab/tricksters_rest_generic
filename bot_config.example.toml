@@ -21,6 +21,11 @@ max_messages = 20
 max_characters = 8000
 include_bot_messages = true
 
+[lore]
+# Users allowed to change existing lore cards from Discord messages or /lore find.
+# New cards can still be created automatically when evidence-grounded.
+trusted_update_user_ids = []
+
 [response_style]
 min_words = 3
 max_words = 120
