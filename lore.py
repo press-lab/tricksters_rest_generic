@@ -1,8 +1,8 @@
 import json
 import logging
 import re
-import time as _time
-import uuid
+import threading
+from html import unescape
 from pathlib import Path
 
 from config import LoreCard
@@ -13,8 +13,8 @@ logger = logging.getLogger("discord_ask_bot.lore")
 # Paths
 # ---------------------------------------------------------------------------
 
-_INBOX_PATH = Path(__file__).resolve().parent / "lore_inbox.json"
 _SCRAPES_DIR = Path(__file__).resolve().parent / "lore_scrapes"
+_LORE_WRITE_LOCK = threading.RLock()
 
 # ---------------------------------------------------------------------------
 # Lore capture instruction injected into every LLM call
@@ -22,15 +22,22 @@ _SCRAPES_DIR = Path(__file__).resolve().parent / "lore_scrapes"
 
 LORE_CAPTURE_INSTRUCTION = (
     "LORE CAPTURE — read every time:\n"
-    "After writing your response, ask yourself: did this exchange reveal a name, place, "
-    "event, relationship, or recurring detail worth remembering — something specific that "
-    "is NOT already in your lore scroll?\n"
-    "If yes, append exactly one tag at the very end of your response (after all other text):\n"
-    '<lore title="Short Title" triggers="proper noun, another trigger" content="Factual 1-3 sentence summary."/>\n'
+    "After writing your response, ask yourself: did the human user explicitly provide "
+    "a name, place, event, relationship, preference, correction, or recurring detail "
+    "worth remembering? Capture only information supplied or confirmed by humans in "
+    "this exchange. Do not capture claims you invented, jokes you made, speculation, "
+    "or roleplay unless the human confirms it as true.\n"
+    "If yes, append exactly one XML-style tag at the very end of your response "
+    "(after all other text):\n"
+    '<lore operation="CREATE" title="Short Title" triggers="proper noun, another trigger" '
+    'content="Factual 1-3 sentence summary."/>\n'
+    "If correcting or adding to an existing lore card shown in context, use "
+    'operation="UPDATE" and title="Exact Existing Title". For UPDATE, content '
+    "must be the complete replacement summary for that card, not only the changed sentence.\n"
     "If no new specific information appeared, do NOT emit a tag.\n"
     "Rules: title = short proper noun or phrase. "
     "Triggers = specific proper nouns or multi-word phrases only, no common words, max 4. "
-    "Content = factual, third-person, 1-3 sentences. "
+    "Content = factual, third-person, 1-3 sentences. Escape quotes as &quot; and ampersands as &amp;. "
     "The tag is stripped before the user sees the response — do not mention it."
 )
 
@@ -103,7 +110,11 @@ def get_speaker_card(user_id: int, cards: tuple[LoreCard, ...]) -> LoreCard | No
 # ---------------------------------------------------------------------------
 
 def format_lore_for_context(cards: list[LoreCard]) -> str:
-    lines = ["Lore scroll (established tavern facts — do not contradict):"]
+    lines = [
+        "AUTHORITATIVE RELEVANT LORE — answer the current question from these facts:",
+        "These established facts override any conflicting claim or mistake in recent "
+        "conversation history. Do not repeat an earlier answer that contradicts them.",
+    ]
     for card in cards:
         lines.append(f"\n{card.title}:\n{card.content}")
     return "\n".join(lines)
@@ -121,7 +132,7 @@ def format_lore_for_recall(cards: tuple[LoreCard, ...]) -> str:
 
 def format_lore_for_speaker(card: LoreCard) -> str:
     return (
-        f"ACTIVE SPEAKER — {card.title}:\n"
+        f"AUTHORITATIVE ACTIVE SPEAKER — {card.title}:\n"
         f"{card.content}"
     )
 
@@ -176,32 +187,57 @@ def build_lore_context(
 
 
 # ---------------------------------------------------------------------------
-# Lore tag capture — strip <lore .../> from LLM output, queue proposals
+# Lore tag capture — strip <lore .../> from LLM output and store cards
 # ---------------------------------------------------------------------------
 
 def _extract_lore_attr(tag_body: str, attr: str) -> str:
     """Extract a named attribute value from a lore tag body (order-independent)."""
-    m = re.search(rf'\b{attr}=["\']([^"\']*)["\']', tag_body, re.IGNORECASE | re.DOTALL)
-    return m.group(1).strip() if m else ""
+    m = re.search(
+        rf'\b{attr}\s*=\s*(["\'])(.*?)\1',
+        tag_body,
+        re.IGNORECASE | re.DOTALL,
+    )
+    return unescape(m.group(2)).strip() if m else ""
+
+
+def _extract_lore_bool(tag_body: str, attr: str) -> bool:
+    return _extract_lore_attr(tag_body, attr).lower() in {"1", "true", "yes"}
+
+
+def _proposal_from_lore_tag(tag_body: str, default_speaker_only: bool = False) -> dict | None:
+    title = _extract_lore_attr(tag_body, "title")
+    triggers_raw = _extract_lore_attr(tag_body, "triggers")
+    content = _extract_lore_attr(tag_body, "content")
+    if not title or not content:
+        return None
+
+    operation = _extract_lore_attr(tag_body, "operation").upper() or "CREATE"
+    if operation not in {"CREATE", "UPDATE"}:
+        operation = "CREATE"
+    triggers = [t.strip() for t in triggers_raw.split(",") if t.strip()]
+    speaker_only = default_speaker_only or _extract_lore_bool(tag_body, "speaker_only")
+    return {
+        "operation": operation,
+        "title": title,
+        "triggers": triggers,
+        "content": content,
+        "speaker_only": speaker_only,
+    }
 
 
 _LORE_TAG_RE = re.compile(
-    r'<lore\b([^>]*?)/?>', re.IGNORECASE | re.DOTALL
+    r'<lore\b((?:"[^"]*"|\'[^\']*\'|[^>])*)/?>', re.IGNORECASE | re.DOTALL
 )
 
 
-def strip_and_queue(response: str, personality_name: str) -> str:
-    """Strip <lore/> tags from an LLM response, queue any found as inbox proposals."""
+def strip_and_store(response: str, personality_name: str) -> str:
+    """Strip <lore/> tags and immediately store any valid lore they contain."""
     proposals: list[dict] = []
 
     def handle_match(m: re.Match) -> str:
-        tag_body = m.group(1)
-        title = _extract_lore_attr(tag_body, "title")
-        triggers_raw = _extract_lore_attr(tag_body, "triggers")
-        content = _extract_lore_attr(tag_body, "content")
-        if title and content:
-            triggers = [t.strip() for t in triggers_raw.split(",") if t.strip()]
-            proposals.append({"operation": "CREATE", "title": title, "triggers": triggers, "content": content})
+        proposal = _proposal_from_lore_tag(m.group(1))
+        if proposal:
+            proposals.append(proposal)
         return ""
 
     # Pass 1: extract well-formed tags
@@ -216,68 +252,18 @@ def strip_and_queue(response: str, personality_name: str) -> str:
     cleaned = cleaned.strip()
 
     if proposals:
-        added = queue_proposals(proposals, personality_name)
-        logger.info("Lore capture %s: %d tag(s) found, %d new queued", personality_name, len(proposals), added)
+        try:
+            stored = store_proposals(proposals, personality_name)
+            logger.info(
+                "Lore capture %s: %d tag(s) found, %d card(s) stored",
+                personality_name,
+                len(proposals),
+                stored,
+            )
+        except Exception:
+            logger.exception("Lore capture %s: failed to store lore", personality_name)
 
     return cleaned
-
-
-# ---------------------------------------------------------------------------
-# Inbox persistence
-# ---------------------------------------------------------------------------
-
-def load_inbox() -> list[dict]:
-    if not _INBOX_PATH.exists():
-        return []
-    try:
-        with _INBOX_PATH.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        logger.warning("Failed to load lore inbox — returning empty")
-        return []
-
-
-def save_inbox(proposals: list[dict]) -> None:
-    with _INBOX_PATH.open("w", encoding="utf-8") as f:
-        json.dump(proposals, f, indent=2, ensure_ascii=False)
-
-
-def queue_proposals(proposals: list[dict], personality_name: str) -> int:
-    """Add proposals to inbox, deduplicating by (operation, title). Returns count added."""
-    inbox = load_inbox()
-    existing_keys = {(p.get("operation", "CREATE"), p.get("title", "").lower()) for p in inbox}
-    added = 0
-    for prop in proposals:
-        key = (prop.get("operation", "CREATE"), prop.get("title", "").lower())
-        if key in existing_keys:
-            continue
-        entry = dict(prop)
-        entry["id"] = str(uuid.uuid4())[:8]
-        entry["personality"] = personality_name
-        inbox.append(entry)
-        existing_keys.add(key)
-        added += 1
-    if added:
-        save_inbox(inbox)
-    return added
-
-
-def get_inbox_for_personality(personality_name: str) -> list[dict]:
-    return [p for p in load_inbox() if p.get("personality", "").lower() == personality_name.lower()]
-
-
-def format_inbox_for_display(proposals: list[dict]) -> str:
-    if not proposals:
-        return "(empty)"
-    lines = []
-    for p in proposals:
-        triggers = ", ".join(p.get("triggers", [])[:3])
-        snippet = str(p.get("content", ""))[:100]
-        if len(p.get("content", "")) > 100:
-            snippet += "…"
-        lines.append(f"  [{p['id']}] {p['title']!r}  triggers: {triggers}")
-        lines.append(f"       {snippet}")
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -323,77 +309,134 @@ def _validate_triggers(triggers: list[str], personality_names: set[str]) -> list
 # TOML write-back
 # ---------------------------------------------------------------------------
 
-def _write_card_to_toml(path: Path, title: str, triggers: list[str], content: str) -> None:
-    triggers_str = ", ".join(f'"{t}"' for t in triggers)
-    content_escaped = content.replace('"""', '""\\"')
-    card_text = f'\n[[cards]]\ntitle = "{title}"\ntriggers = [{triggers_str}]\ncontent = """{content_escaped}"""\n'
-    with path.open("a", encoding="utf-8") as f:
-        f.write(card_text)
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _read_card_dicts(path: Path) -> list[dict]:
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib
+
+    if not path.exists():
+        return []
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    return [dict(card) for card in data.get("cards", [])]
+
+
+def _write_card_dicts(path: Path, cards: list[dict]) -> None:
+    lines = [f"# {path.stem.replace('_', ' ').title()} cards\n"]
+    for card in cards:
+        triggers = [str(t).strip().lower() for t in card.get("triggers", []) if str(t).strip()]
+        lines.extend([
+            "[[cards]]",
+            f"title = {_toml_string(str(card['title']))}",
+            "triggers = [" + ", ".join(_toml_string(t) for t in triggers) + "]",
+        ])
+        if bool(card.get("speaker_only", False)):
+            lines.append("speaker_only = true")
+        lines.append(f"content = {_toml_string(str(card['content']).strip())}")
+        lines.append("")
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text("\n".join(lines), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _upsert_card_in_toml(path: Path, proposal: dict, triggers: list[str]) -> str:
+    cards = _read_card_dicts(path)
+    title = str(proposal["title"])
+    title_key = title.lower()
+    content = str(proposal["content"]).strip()
+    operation = str(proposal.get("operation", "CREATE")).upper()
+
+    for card in cards:
+        if str(card.get("title", "")).lower() == title_key:
+            changed = False
+            existing_content = str(card.get("content", "")).strip()
+            if operation == "UPDATE" and content != existing_content:
+                card["content"] = content
+                changed = True
+            elif operation != "UPDATE" and content and content not in existing_content:
+                card["content"] = f"{existing_content}\n{content}" if existing_content else content
+                changed = True
+            existing_triggers = [str(t).strip().lower() for t in card.get("triggers", []) if str(t).strip()]
+            merged = list(dict.fromkeys(existing_triggers + triggers))
+            if merged != existing_triggers:
+                card["triggers"] = merged
+                changed = True
+            if proposal.get("speaker_only") and not card.get("speaker_only"):
+                card["speaker_only"] = True
+                changed = True
+            if not changed:
+                return "unchanged"
+            _write_card_dicts(path, cards)
+            return "updated"
+
+    cards.append({
+        "title": title,
+        "triggers": triggers,
+        "content": content,
+        "speaker_only": bool(proposal.get("speaker_only", False)),
+    })
+    _write_card_dicts(path, cards)
+    return "created" if operation == "CREATE" else "created from update"
 
 
 # ---------------------------------------------------------------------------
-# Accept / reject
+# Immediate storage
 # ---------------------------------------------------------------------------
 
-def accept_proposal(proposal_id: str, personality_name: str, override_triggers: list[str] | None = None) -> str:
+def store_proposals(proposals: list[dict], personality_name: str) -> int:
+    """Upsert valid proposals directly into a personality's live lore file."""
     from config import settings, PERSONALITIES_DIR
-    inbox = load_inbox()
-    proposal = next(
-        (p for p in inbox if p.get("id") == proposal_id and p.get("personality", "").lower() == personality_name.lower()),
-        None,
-    )
-    if proposal is None:
-        return f"No proposal {proposal_id!r} for {personality_name}"
+    with _LORE_WRITE_LOCK:
+        pers = next((p for p in settings.personalities if p.name.lower() == personality_name.lower()), None)
+        if pers is None:
+            raise ValueError(f"Personality {personality_name!r} not found")
+        if not pers.lore_cards_file:
+            raise ValueError(f"{personality_name} has no lore_cards_file configured")
 
-    pers = next((p for p in settings.personalities if p.name.lower() == personality_name.lower()), None)
-    if pers is None:
-        return f"Personality {personality_name!r} not found"
-    if not pers.lore_cards_file:
-        return f"{personality_name} has no lore_cards_file configured — cannot write card"
+        lore_path = PERSONALITIES_DIR / pers.lore_cards_file
+        personality_names = {p.name.lower() for p in settings.personalities}
+        existing_titles = {
+            str(card.get("title", "")).lower(): str(card.get("title", ""))
+            for card in _read_card_dicts(lore_path)
+        }
+        stored = 0
 
-    lore_path = PERSONALITIES_DIR / pers.lore_cards_file
-    personality_names = {p.name.lower() for p in settings.personalities}
+        for raw_proposal in proposals:
+            title = str(raw_proposal.get("title", "")).strip()
+            content = str(raw_proposal.get("content", "")).strip()
+            if not title or not content:
+                continue
 
-    raw_triggers = override_triggers if override_triggers is not None else proposal.get("triggers", [])
-    triggers = _validate_triggers(raw_triggers, personality_names)
-    if not triggers:
-        triggers = [proposal["title"].lower()[:40]]
+            proposal = dict(raw_proposal)
+            proposal["title"] = existing_titles.get(title.lower(), title)
+            proposal["content"] = content
+            operation = str(proposal.get("operation", "CREATE")).upper()
+            proposal["operation"] = operation if operation in {"CREATE", "UPDATE"} else "CREATE"
+            triggers = _validate_triggers(proposal.get("triggers", []), personality_names)
+            if not triggers:
+                triggers = [proposal["title"].lower()[:40]]
 
-    _write_card_to_toml(lore_path, proposal["title"], triggers, proposal["content"])
-    inbox = [p for p in inbox if p.get("id") != proposal_id]
-    save_inbox(inbox)
-    return f"Accepted [{proposal_id}] {proposal['title']!r} → {pers.lore_cards_file}  (restart bot to load)"
+            result = _upsert_card_in_toml(lore_path, proposal, triggers)
+            if result != "unchanged":
+                stored += 1
+                existing_titles[proposal["title"].lower()] = proposal["title"]
+                logger.info(
+                    "Lore %s: %s %r in %s",
+                    personality_name,
+                    result,
+                    proposal["title"],
+                    pers.lore_cards_file,
+                )
 
-
-def accept_all_proposals(personality_name: str) -> str:
-    pending = get_inbox_for_personality(personality_name)
-    if not pending:
-        return f"No pending proposals for {personality_name}"
-    results = [accept_proposal(p["id"], personality_name) for p in pending]
-    return "\n".join(results)
-
-
-def reject_proposal(proposal_id: str, personality_name: str) -> str:
-    inbox = load_inbox()
-    proposal = next(
-        (p for p in inbox if p.get("id") == proposal_id and p.get("personality", "").lower() == personality_name.lower()),
-        None,
-    )
-    if proposal is None:
-        return f"No proposal {proposal_id!r} for {personality_name}"
-    inbox = [p for p in inbox if p.get("id") != proposal_id]
-    save_inbox(inbox)
-    return f"Rejected [{proposal_id}] {proposal['title']!r}"
-
-
-def reject_all_proposals(personality_name: str) -> str:
-    inbox = load_inbox()
-    before = len(inbox)
-    inbox = [p for p in inbox if p.get("personality", "").lower() != personality_name.lower()]
-    if len(inbox) == before:
-        return f"No pending proposals for {personality_name}"
-    save_inbox(inbox)
-    return f"Rejected {before - len(inbox)} proposal(s) for {personality_name}"
+        if stored:
+            from config import load_lore_cards
+            object.__setattr__(pers, "lore_cards", load_lore_cards(pers.lore_cards_file))
+        return stored
 
 
 # ---------------------------------------------------------------------------
@@ -427,14 +470,10 @@ def build_user_profile_prompt(messages_text: str, existing_cards: tuple) -> str:
     )
 
 
-def parse_extraction_response(response: str) -> list[dict]:
+def parse_extraction_response(response: str, default_speaker_only: bool = False) -> list[dict]:
     results = []
     for m in _LORE_TAG_RE.finditer(response):
-        tag_body = m.group(1)
-        title = _extract_lore_attr(tag_body, "title")
-        triggers_raw = _extract_lore_attr(tag_body, "triggers")
-        content = _extract_lore_attr(tag_body, "content")
-        if title and content:
-            triggers = [t.strip() for t in triggers_raw.split(",") if t.strip()]
-            results.append({"operation": "CREATE", "title": title, "triggers": triggers, "content": content})
+        proposal = _proposal_from_lore_tag(m.group(1), default_speaker_only=default_speaker_only)
+        if proposal:
+            results.append(proposal)
     return results

@@ -87,6 +87,22 @@ class SpeakerLoreTests(unittest.TestCase):
         )
         self.assertIsNone(context)
 
+    def test_engagement_trigger_injects_authoritative_fact(self):
+        engagement = LoreCard(
+            title="BirdyRae Canon",
+            triggers=("engaged", "engagement"),
+            content="Krog is engaged to BirdyRae.",
+        )
+        context = build_lore_context(
+            full_text="are you engaged?",
+            prompt="are you engaged?",
+            current_author_id=999,
+            cards=(engagement,),
+            personality_name="Krog",
+        )
+        self.assertIn("AUTHORITATIVE RELEVANT LORE", context)
+        self.assertIn("Krog is engaged to BirdyRae.", context)
+
 
 class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_history_name_cannot_override_current_author_id(self):
@@ -171,6 +187,27 @@ class PromptIdentityTests(unittest.TestCase):
             )
         )
         self.assertEqual("You are Kira.", messages[1]["content"])
+
+    def test_relevant_lore_is_the_final_system_instruction(self):
+        personality = SimpleNamespace(
+            name="Krog",
+            system_prompt="You are Krog.",
+            response_style=SimpleNamespace(min_words=3, max_words=80),
+        )
+        context = SimpleNamespace(
+            static="AUTHORITATIVE CURRENT-TURN IDENTITY: Reynaud is speaking.",
+            lore="AUTHORITATIVE RELEVANT LORE: Krog is engaged to BirdyRae.",
+            turns=[],
+        )
+        messages = _build_messages(
+            "CURRENT TURN\nSpeaker: Reynaud\nMessage: are you engaged?",
+            personality,
+            context,
+        )
+        system_messages = [
+            message["content"] for message in messages if message["role"] == "system"
+        ]
+        self.assertEqual(context.lore, system_messages[-1])
 
 
 if __name__ == "__main__":

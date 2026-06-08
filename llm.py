@@ -161,6 +161,11 @@ def _build_messages(prompt: str, personality: Personality, context: "ChannelCont
         {"role": "system", "content": LORE_CAPTURE_INSTRUCTION},
     ])
 
+    if context is not None and getattr(context, "lore", ""):
+        # Relevant lore is the final system instruction so current factual
+        # truth overrides mistakes repeated in recent conversation history.
+        messages.append({"role": "system", "content": context.lore})
+
     if context is not None:
         if context.turns:
             messages.extend(context.turns)

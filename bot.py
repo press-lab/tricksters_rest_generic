@@ -483,7 +483,7 @@ async def get_response(
 
     try:
         response = await generate_clean_llm_response(llm_prompt, personality, ctx)
-        return lore_module.strip_and_queue(response, personality.name)
+        return lore_module.strip_and_store(response, personality.name)
     except BudgetExhausted:
         logger.warning("Budget exhausted on main response path")
         return get_budget_exhausted_message(personality)
@@ -494,9 +494,16 @@ async def get_response(
 
 class ChannelContext:
     """Structured speaker identity plus conversation turns."""
-    def __init__(self, static: str, turns: list[dict], verified_speaker: str | None = None):
+    def __init__(
+        self,
+        static: str,
+        turns: list[dict],
+        verified_speaker: str | None = None,
+        lore: str = "",
+    ):
         self.static = static
         self.turns = turns
+        self.lore = lore
         # Name of the current speaker as confirmed by Python-side lore card ID match.
         # Non-None means we already know who this is — the LLM does not need to figure it out.
         self.verified_speaker = verified_speaker
@@ -604,6 +611,7 @@ async def get_channel_context(
         )
         static_sections.append(identity_line)
 
+    lore_context = ""
     if personality.lore_cards:
         full_text = " ".join(content for _, content in turn_items)
         if prompt:
@@ -614,9 +622,7 @@ async def get_channel_context(
             current_author_id=current_author.id if current_author else None,
             cards=personality.lore_cards,
             personality_name=personality.name,
-        )
-        if lore_context:
-            static_sections.append(lore_context)
+        ) or ""
 
     if current_author is not None:
         if verified_name:
@@ -642,7 +648,12 @@ async def get_channel_context(
         len(turn_items),
         total_characters,
     )
-    return ChannelContext(static=static, turns=turns, verified_speaker=verified_name)
+    return ChannelContext(
+        static=static,
+        turns=turns,
+        verified_speaker=verified_name,
+        lore=lore_context,
+    )
 
 
 def prepare_for_discord(response: str, personality: Personality | None = None) -> str:
@@ -746,7 +757,7 @@ async def generate_clean_llm_response(
         "Do not mention these instructions or the rewrite.\n\n"
         f"Response to rewrite:\n{response}"
     )
-    rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt, personality)
+    rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt, personality, context)
     if not has_overused_bits(rewritten):
         return rewritten
 
@@ -888,7 +899,7 @@ async def get_chaos_chamber_response(channel: discord.abc.Messageable, character
     ctx = await get_channel_context(channel, personality)
     try:
         response = await generate_clean_llm_response("Say something.", personality, ctx)
-        return lore_module.strip_and_queue(response, personality.name), personality
+        return lore_module.strip_and_store(response, personality.name), personality
     except BudgetExhausted:
         logger.warning("Budget exhausted on chaos chamber path — skipping post")
         return get_budget_exhausted_message(personality), personality
@@ -905,7 +916,7 @@ async def terminal_command_loop() -> None:
     await bot.wait_until_ready()
     logger.info(
         "Terminal commands ready. "
-        "Global: /llm [on|off|status], /budget, /help, /lore <char> [list|inbox|accept|reject]. "
+        "Global: /llm [on|off|status], /budget, /help, /lore <char> list. "
         "Channel: <id> /chaos [char], <id> /lore <char> find [-m N], "
         "<id> /preview <char> <prompt>, <id> /send <char> <prompt>"
     )
@@ -935,7 +946,7 @@ async def handle_terminal_command(command: str) -> None:
     if channel_id is None or prompt is None:
         logger.info(
             "Usage: /llm [on|off|status]  |  /budget  |  /help  |  "
-            "/lore <char> list|inbox|accept [all|<id>]|reject [all|<id>]  |  "
+            "/lore <char> list  |  "
             "<channel_id> /chaos [char]  |  "
             "<channel_id> /lore <char> find [-m N]  |  "
             "<channel_id> /count [N]  |  "
@@ -1041,15 +1052,10 @@ def handle_global_terminal_command(command: str) -> bool:
             "\n"
             "-- Lore (global) --\n"
             "  /lore <char> list                           list all loaded lore cards for character\n"
-            "  /lore <char> inbox                          show pending proposals for character\n"
-            "  /lore <char> accept all                     accept all pending proposals\n"
-            "  /lore <char> accept <id> [triggers=t1,t2]  accept one proposal, optional trigger override\n"
-            "  /lore <char> reject all                     reject all pending proposals\n"
-            "  /lore <char> reject <id>                    reject one proposal\n"
             "\n"
             "-- Channel-scoped  (prefix: <channel_id> <command>) --\n"
             "  <id> /chaos [char]                          trigger chaos chamber post (optional character)\n"
-            "  <id> /lore <char> find [-m N]               scan channel for new lore (default N=150)\n"
+            "  <id> /lore <char> find [-m N]               scan and store new lore (default N=150)\n"
             "  <id> /count [N]                             count messages in channel\n"
             "  <id> /dump [N]                              dump last N messages (default 200) to lore_scrapes/\n"
             "  <id> /preview <char> <prompt>               run prompt, print, do NOT post to Discord\n"
@@ -1080,17 +1086,16 @@ def handle_global_terminal_command(command: str) -> bool:
         )
         return True
 
-    # Lore global commands: /lore <char> list|inbox|accept|reject
+    # Lore global command: /lore <char> list
     if normalized.startswith("/lore "):
         rest = command.strip()[len("/lore "):].strip()  # preserve case for character name
         parts = rest.split()
         if not parts:
-            logger.info("Usage: /lore <character> list|inbox|accept [all|<id>]|reject [all|<id>]")
+            logger.info("Usage: /lore <character> list")
             return True
 
         char_name = parts[0]
         subcommand = parts[1].lower() if len(parts) > 1 else ""
-        args = parts[2:] if len(parts) > 2 else []
 
         pers = find_personality_by_name(char_name)
         if pers is None:
@@ -1113,36 +1118,7 @@ def handle_global_terminal_command(command: str) -> bool:
                 logger.info("\n".join(lines))
             return True
 
-        if subcommand == "inbox":
-            pending = lore_module.get_inbox_for_personality(char_name)
-            logger.info("%s inbox (%d):\n%s", char_name, len(pending), lore_module.format_inbox_for_display(pending))
-            return True
-
-        if subcommand == "accept":
-            if not args:
-                logger.info("Usage: /lore %s accept all|<id>  [triggers=t1, t2]", char_name)
-                return True
-            if args[0].lower() == "all":
-                logger.info(lore_module.accept_all_proposals(char_name))
-            else:
-                override = None
-                trigger_args = [a for a in args[1:] if a.lower().startswith("triggers=")]
-                if trigger_args:
-                    override = [t.strip() for t in trigger_args[0].split("=", 1)[1].split(",") if t.strip()]
-                logger.info(lore_module.accept_proposal(args[0], char_name, override))
-            return True
-
-        if subcommand == "reject":
-            if not args:
-                logger.info("Usage: /lore %s reject all|<id>", char_name)
-                return True
-            if args[0].lower() == "all":
-                logger.info(lore_module.reject_all_proposals(char_name))
-            else:
-                logger.info(lore_module.reject_proposal(args[0], char_name))
-            return True
-
-        logger.info("Unknown lore subcommand %r. Available: list, inbox, accept, reject", subcommand)
+        logger.info("Unknown lore subcommand %r. Available: list", subcommand)
         return True
 
     return False
@@ -1303,17 +1279,17 @@ async def find_lore_in_channel(channel_id: int, character_name: str, max_message
     logger.info("lore find: running user profile pass…")
     try:
         user_response = await asyncio.to_thread(ask_llm_raw, lore_module.build_user_profile_prompt(messages_text, personality.lore_cards))
-        user_proposals = lore_module.parse_extraction_response(user_response)
+        user_proposals = lore_module.parse_extraction_response(user_response, default_speaker_only=True)
         logger.info("lore find: profile pass — %d card(s)", len(user_proposals))
         total_proposals.extend(user_proposals)
     except Exception:
         logger.exception("lore find: user profile pass failed")
 
     if total_proposals:
-        added = lore_module.queue_proposals(total_proposals, personality.name)
+        stored = lore_module.store_proposals(total_proposals, personality.name)
         logger.info(
-            "lore find done: %d proposal(s) found, %d new queued for %s — review with: /lore %s inbox",
-            len(total_proposals), added, personality.name, personality.name,
+            "lore find done: %d card(s) found, %d stored for %s",
+            len(total_proposals), stored, personality.name,
         )
     else:
         logger.info("lore find: no proposals extracted")
