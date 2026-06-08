@@ -1,4 +1,5 @@
-﻿import asyncio
+import asyncio
+from contextlib import asynccontextmanager
 import logging
 import random
 import re
@@ -7,17 +8,49 @@ import time
 import discord
 from discord import app_commands
 
-from config import settings
+from config import settings, Personality
 from deterministic import get_deterministic_response
+import lore as lore_module
 from errors import get_user_error_message
 from llm import ask_llm, BudgetExhausted
 
-# Per-channel timestamp of Krog's last real response (not chaos).
+# Per-channel timestamp of last bot response.
 # Used by chaos_chamber_loop to avoid interrupting active conversations.
 _last_bot_response: dict[int, float] = {}
 
+# Per chaos-channel timestamp of last user message received IN that channel.
+# Only updated by on_message when the message arrives in a configured chaos channel.
+# The chaos loop uses this so activity in other channels never resets the chaos timer.
+_chaos_last_activity: dict[int, float] = {}
+
+# Per-channel name of the last personality used by chaos chamber, to avoid repeats.
+_last_chaos_personality: dict[int, str] = {}
+
+
 def record_bot_response(channel_id: int) -> None:
     _last_bot_response[channel_id] = time.monotonic()
+
+
+def record_chaos_activity(channel_id: int) -> None:
+    """Record that a user message arrived in a chaos channel. Used by the chaos timer only."""
+    _chaos_last_activity[channel_id] = time.monotonic()
+
+
+@asynccontextmanager
+async def optional_typing(channel):
+    """Show typing when permitted; continue when Discord denies it."""
+    typing = channel.typing()
+    try:
+        await typing.__aenter__()
+    except discord.Forbidden:
+        logger.warning("Missing permission to show typing in %s", channel_label(channel.id))
+        yield
+        return
+
+    try:
+        yield
+    finally:
+        await typing.__aexit__(None, None, None)
 
 
 logging.basicConfig(
@@ -50,6 +83,7 @@ class AskBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
 
     async def setup_hook(self) -> None:
+        _register_personality_commands(self.tree)
         guild = discord.Object(id=settings.discord_guild_id)
         self.tree.copy_global_to(guild=guild)
         synced = await self.tree.sync(guild=guild)
@@ -60,6 +94,37 @@ class AskBot(discord.Client):
         else:
             logger.info("Chaos chamber disabled: no channels configured")
         self.loop.create_task(terminal_command_loop())
+
+
+def _make_personality_cmd(p: Personality):
+    async def handler(interaction: discord.Interaction, message: str) -> None:
+        if not is_allowed_channel(interaction.channel_id):
+            await interaction.response.send_message("Not enabled in this channel.", ephemeral=True)
+            return
+        logger.info("/%s from %s: %s", p.name.lower(), interaction.user, message)
+        await interaction.response.defer(thinking=True)
+        response = await get_response(message, p, interaction.channel, current_author=interaction.user)
+        for chunk in split_discord_message(prepare_for_discord(response, p)):
+            await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
+        record_bot_response(interaction.channel_id)
+
+    handler.__name__ = p.name.lower()
+    return app_commands.Command(
+        name=p.name.lower(),
+        description=f"Talk to {p.name}.",
+        callback=handler,
+    )
+
+
+def _register_personality_commands(tree: app_commands.CommandTree) -> None:
+    for p in settings.personalities:
+        if p.hidden:
+            continue
+        try:
+            tree.add_command(_make_personality_cmd(p))
+            logger.info("Registered /%s slash command", p.name.lower())
+        except Exception:
+            logger.exception("Failed to register /%s command", p.name.lower())
 
 
 bot = AskBot()
@@ -76,30 +141,42 @@ async def on_ready() -> None:
         "Chaos chamber channel IDs: %s",
         [channel.channel_id for channel in settings.chaos_chamber_channels] or "disabled",
     )
+    logger.info(
+        "Personalities loaded: %s",
+        [p.name for p in settings.personalities] or "none",
+    )
 
 
-@bot.tree.command(name="ask", description="Ask the configured LLM a question.")
+@bot.tree.command(name="ask", description="Ask a character a question.")
 @app_commands.describe(prompt="What you want to ask")
 async def ask(interaction: discord.Interaction, prompt: str) -> None:
     if not is_allowed_channel(interaction.channel_id):
         logger.info("/ask ignored in blocked channel %s from %s", channel_label(interaction.channel_id), interaction.user)
         await interaction.response.send_message(
-            "Krog is only enabled in the test channel right now.",
+            "Not enabled in this channel.",
             ephemeral=True,
         )
         return
 
+    if not settings.personalities:
+        await interaction.response.send_message("No personalities configured.", ephemeral=True)
+        return
+
     logger.info("/ask from %s: %s", interaction.user, prompt)
+    personality, prompt = require_personality_from_prompt(prompt)
+    if personality is None:
+        await interaction.response.send_message(get_no_name_message(), ephemeral=False)
+        return
     await interaction.response.defer(thinking=True)
 
-    response = await get_response(prompt, interaction.channel, current_author=interaction.user)
+    response = await get_response(prompt, personality, interaction.channel, current_author=interaction.user)
 
-    for chunk in split_discord_message(prepare_for_discord(response)):
+    for chunk in split_discord_message(prepare_for_discord(response, personality)):
         await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
     record_bot_response(interaction.channel_id)
 
 
-@bot.tree.command(name="whereami", description="Show Krog's current channel debug info.")
+@bot.tree.command(name="whereami", description="Show current channel debug info.")
 async def whereami(interaction: discord.Interaction) -> None:
     channel_id = interaction.channel_id
     allowed = is_allowed_channel(channel_id)
@@ -109,12 +186,26 @@ async def whereami(interaction: discord.Interaction) -> None:
     )
 
 
+@bot.tree.command(name="help", description="How to call a Trickster's Rest character.")
+async def help_command(interaction: discord.Interaction) -> None:
+    names = ", ".join(p.name for p in settings.personalities) or "none configured"
+    await interaction.response.send_message(
+        f"**How to call a character:**\n"
+        f"Mention the bot followed by a character name: `@Tricksters Krog <your message>`\n\n"
+        f"**Available characters:** {names}\n\n"
+        f"**No name?** A character is chosen at random.\n"
+        f"**Slash command:** `/ask <name and message>`",
+        ephemeral=True,
+    )
+
+
 @bot.tree.command(name="chaos", description="Manually trigger one chaos chamber comment.")
-async def chaos(interaction: discord.Interaction) -> None:
+@app_commands.describe(character="Which character to summon (optional, random if omitted)")
+async def chaos(interaction: discord.Interaction, character: str | None = None) -> None:
     if not is_allowed_channel(interaction.channel_id):
         logger.info("/chaos ignored in blocked channel %s from %s", channel_label(interaction.channel_id), interaction.user)
         await interaction.response.send_message(
-            "Krog is only enabled in the test channel right now.",
+            "Not enabled in this channel.",
             ephemeral=True,
         )
         return
@@ -134,11 +225,19 @@ async def chaos(interaction: discord.Interaction) -> None:
         )
         return
 
-    logger.info("/chaos triggered by %s in %s", interaction.user, channel_label(interaction.channel_id))
-    await interaction.response.defer(thinking=True)
-    response = await get_chaos_chamber_response(interaction.channel)
+    if character is not None and find_personality_by_name(character) is None:
+        names = ", ".join(p.name for p in settings.personalities)
+        await interaction.response.send_message(
+            f"Unknown character {character!r}. Available: {names}",
+            ephemeral=True,
+        )
+        return
 
-    for chunk in split_discord_message(prepare_for_discord(response)):
+    logger.info("/chaos triggered by %s in %s (character: %s)", interaction.user, channel_label(interaction.channel_id), character or "random")
+    await interaction.response.defer(thinking=True)
+    response, chaos_personality = await get_chaos_chamber_response(interaction.channel, character_name=character)
+
+    for chunk in split_discord_message(prepare_for_discord(response, chaos_personality)):
         await interaction.followup.send(chunk, allowed_mentions=CHAOS_ALLOWED_MENTIONS)
 
 
@@ -158,62 +257,201 @@ async def on_message(message: discord.Message) -> None:
 
     was_mentioned = bot.user in message.mentions
     if not was_mentioned:
-        logger.info("Message ignored because Krog was not mentioned")
+        logger.info("Message ignored because bot was not mentioned")
+        return
+
+    if not settings.personalities:
+        logger.warning("No personalities configured — ignoring mention")
         return
 
     prompt = clean_mention_prompt(message.content)
+    personality, prompt = require_personality_from_prompt(prompt)
 
-    # Fetch reply reference once — used for empty-prompt fallback and reply annotation
+    # Fetch reply reference early — needed to infer personality from a replied-to bot message
     ref_content: str | None = None
     ref_author_name: str | None = None
+    ref_msg: discord.Message | None = None
     if message.reference and message.reference.message_id:
         try:
             ref_msg = await message.channel.fetch_message(message.reference.message_id)
-            ref_content = clean_message_content(ref_msg.content) or None
-            ref_author_name = ref_msg.author.display_name
         except Exception:
             logger.exception("Failed to fetch reply reference")
 
+    # If no personality named, check if the user is replying to a specific character's message
+    if personality is None and ref_msg is not None and ref_msg.author.id == (bot.user.id if bot.user else None):
+        inferred = _personality_from_bot_message(ref_msg.content)
+        if inferred:
+            personality = inferred
+            logger.info("Inferred personality %s from replied-to bot message", personality.name)
+
+    if personality is None:
+        await message.channel.send(get_no_name_message(), reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
+        return
+
+    # Resolve member mentions after personality routing so a named target
+    # cannot be mistaken for the character being selected.
+    prompt = resolve_discord_mentions(
+        prompt,
+        message.mentions,
+        bot_user_id=bot.user.id,
+    )
+
+    # Trigger-user gate: if the personality has a restricted user list, silently ignore others
+    if personality.trigger_users:
+        author_id = str(message.author.id)
+        author_name = message.author.display_name.lower()
+        allowed = any(
+            t == author_id or t.lower() == author_name
+            for t in personality.trigger_users
+        )
+        if not allowed:
+            logger.info(
+                "%s is not in trigger_users for %s — ignoring",
+                message.author.display_name, personality.name,
+            )
+            return
+
+    # Ignore-chance gate: randomly skip 1-in-N calls
+    if personality.ignore_chance > 1 and random.randint(1, personality.ignore_chance) == 1:
+        logger.info("%s ignore_chance fired — silently ignoring call", personality.name)
+        return
+
+    # Process reply reference content for context annotation
+    if ref_msg is not None:
+        raw = clean_message_content(
+            resolve_discord_mentions(
+                ref_msg.content,
+                ref_msg.mentions,
+                bot_user_id=bot.user.id if bot.user else None,
+            )
+        ) or None
+        if raw:
+            # Strip display label (e.g. "**Goblin:** ") added before sending
+            raw = re.sub(r"^\*{0,2}\w[\w\s]*:\*{0,2}\s*", "", raw)
+            ref_content = raw or None
+            ref_author_name = ref_msg.author.display_name
+
     if not prompt:
-        # Bare @Krog uses the reply reference as the implicit task.
         if ref_content:
             prompt = ref_content
             logger.info("Empty mention — using reply reference as prompt: %s", prompt[:80])
         else:
-            prompt = "Someone called your name with no message. Give them one dry line."
+            prompt = (
+                "[The current speaker called your name without adding another message. "
+                "Respond directly to the current speaker.]"
+            )
     elif ref_content and ref_author_name:
-        # Prepend reply context so Krog knows what this message responds to.
-        # what this message is responding to, without polluting the channel history
         ref_snippet = ref_content[:100].rstrip() + ("…" if len(ref_content) > 100 else "")
         prompt = f"[replying to {ref_author_name}: \"{ref_snippet}\"]\n{prompt}"
 
-    logger.info("Mention from %s in #%s: %s", message.author, message.channel, prompt)
+    logger.info(
+        "Mention from %s in #%s (personality: %s): %s",
+        message.author, message.channel, personality.name, prompt,
+    )
 
-    async with message.channel.typing():
-        if should_jester_comment(prompt):
-            response = await get_jester_comment_response(
-                prompt,
-                message.channel,
-                current_message_id=message.id,
-                current_author=message.author,
-            )
-        elif should_poetry_heckle(message.author.id):
-            response = await get_poetry_heckle_response(message.channel, current_message_id=message.id)
-        else:
-            response = await get_response(
-                prompt,
-                message.channel,
-                current_message_id=message.id,
-                current_author=message.author,
-            )
+    # If this message arrived in a chaos channel, update the chaos-specific activity clock.
+    if get_chaos_channel_config(message.channel.id) is not None:
+        record_chaos_activity(message.channel.id)
 
-    for chunk in split_discord_message(prepare_for_discord(response)):
+    async with optional_typing(message.channel):
+        response = await get_response(
+            prompt,
+            personality,
+            message.channel,
+            current_message_id=message.id,
+            current_author=message.author,
+        )
+
+    for chunk in split_discord_message(prepare_for_discord(response, personality)):
         await message.channel.send(chunk, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
     record_bot_response(message.channel.id)
 
 
+# ---------------------------------------------------------------------------
+# Personality resolution
+# ---------------------------------------------------------------------------
+
+_NO_NAME_MESSAGES = [
+    "You called the hall but named no one. Pick one: {names}.",
+    "The Tricksters heard you. Nobody moved. Name one: {names}.",
+    "A name helps. Available: {names}.",
+    "That summons the hall, not a specific voice. Who did you want? {names}.",
+    "All present, none answering. Name your Trickster: {names}.",
+]
+
+
+def get_no_name_message() -> str:
+    names = [p.name for p in settings.personalities if not p.hidden]
+    name_list = ", ".join(names)
+    first = names[0] if names else "someone"
+    template = random.choice(_NO_NAME_MESSAGES)
+    return template.format(names=name_list, first=first)
+
+
+_PERSONALITY_ALIASES: dict[str, str] = {
+    "vix": "Vixara",
+}
+
+
+def find_personality_by_name(name: str) -> Personality | None:
+    name = re.sub(r"^\W+|\W+$", "", name)
+    resolved = _PERSONALITY_ALIASES.get(name.lower(), name)
+    for p in settings.personalities:
+        if p.name.lower() == resolved.lower():
+            return p
+    return None
+
+
+def _personality_from_bot_message(content: str) -> Personality | None:
+    """Extract the character name from a bot message's **Name:** prefix and return that Personality."""
+    m = re.match(r"^\*{0,2}(\w[\w\s]*?)\*{0,2}:", content.lstrip())
+    if m:
+        return find_personality_by_name(m.group(1).strip())
+    return None
+
+
+def resolve_personality(name: str | None, exclude: str | None = None) -> Personality:
+    if name:
+        p = find_personality_by_name(name)
+        if p:
+            return p
+    candidates = [p for p in settings.personalities if p.name != exclude] if exclude else list(settings.personalities)
+    if not candidates:
+        candidates = list(settings.personalities)
+    if settings.default_personality:
+        for p in candidates:
+            if p.name.lower() == settings.default_personality.lower():
+                return p
+    return random.choice(candidates)
+
+
+def parse_personality_from_prompt(prompt: str) -> tuple[Personality, str]:
+    parts = prompt.split(maxsplit=1)
+    if parts:
+        p = find_personality_by_name(parts[0])
+        if p:
+            return p, parts[1].strip() if len(parts) > 1 else ""
+    return resolve_personality(None), prompt
+
+
+def require_personality_from_prompt(prompt: str) -> tuple[Personality | None, str]:
+    """Return the first word that matches a personality name/alias, plus the remaining text."""
+    words = prompt.split()
+    for i, word in enumerate(words):
+        p = find_personality_by_name(word)
+        if p:
+            remaining = " ".join(words[:i] + words[i + 1:]).strip()
+            return p, remaining
+    return None, prompt
+
+
+# ---------------------------------------------------------------------------
+# Response pipeline
+# ---------------------------------------------------------------------------
+
 async def get_response(
     prompt: str,
+    personality: Personality,
     channel: discord.abc.Messageable | None = None,
     current_message_id: int | None = None,
     current_author: discord.abc.User | None = None,
@@ -225,16 +463,30 @@ async def get_response(
 
     ctx = await get_channel_context(
         channel,
+        personality,
         current_message_id=current_message_id,
         current_author=current_author,
         prompt=prompt,
     )
 
+    # Structure the final turn explicitly. A dialogue-style "Name: message"
+    # line can be confused with quoted channel history.
+    if current_author:
+        speaker_label = (ctx.verified_speaker or current_author.display_name) if ctx else current_author.display_name
+        llm_prompt = (
+            "CURRENT TURN\n"
+            f"Speaker: {speaker_label} (Discord user ID: {current_author.id})\n"
+            f"Message: {prompt}"
+        )
+    else:
+        llm_prompt = prompt
+
     try:
-        return await generate_clean_llm_response(prompt, ctx)
+        response = await generate_clean_llm_response(llm_prompt, personality, ctx)
+        return lore_module.strip_and_queue(response, personality.name)
     except BudgetExhausted:
         logger.warning("Budget exhausted on main response path")
-        return get_budget_exhausted_message()
+        return get_budget_exhausted_message(personality)
     except Exception as error:
         logger.exception("LLM request failed")
         return get_user_error_message(error)
@@ -242,13 +494,17 @@ async def get_response(
 
 class ChannelContext:
     """Structured speaker identity plus conversation turns."""
-    def __init__(self, static: str, turns: list[dict]):
-        self.static = static      # speaker identity system message
-        self.turns = turns        # conversation history → proper user/assistant messages
+    def __init__(self, static: str, turns: list[dict], verified_speaker: str | None = None):
+        self.static = static
+        self.turns = turns
+        # Name of the current speaker as confirmed by Python-side lore card ID match.
+        # Non-None means we already know who this is — the LLM does not need to figure it out.
+        self.verified_speaker = verified_speaker
 
 
 async def get_channel_context(
     channel: discord.abc.Messageable | None,
+    personality: Personality,
     current_message_id: int | None = None,
     current_author: discord.abc.User | None = None,
     prompt: str | None = None,
@@ -256,14 +512,11 @@ async def get_channel_context(
     if not settings.context_enabled or channel is None or not hasattr(channel, "history"):
         return None
 
-    # Collect messages newest-first
     raw_messages: list[discord.Message] = []
     async for message in channel.history(limit=settings.context_max_messages):
         raw_messages.append(message)
 
-    # Build conversation turns oldest-first, respecting the character budget
-    # Process newest-first to apply budget, then reverse for chronological order
-    turn_items: list[tuple[bool, str]] = []  # (is_krog, content)
+    turn_items: list[tuple[bool, str]] = []
     total_characters = 0
 
     for message in raw_messages:
@@ -272,46 +525,115 @@ async def get_channel_context(
         if message.author.bot and not settings.context_include_bot_messages:
             continue
 
-        content = clean_message_content(message.content)
+        content = clean_message_content(
+            resolve_discord_mentions(
+                message.content,
+                message.mentions,
+                bot_user_id=bot.user.id if bot.user else None,
+            )
+        )
         if not content:
             continue
 
-        is_krog = bot.user is not None and message.author.id == bot.user.id
+        is_bot = bot.user is not None and message.author.id == bot.user.id
 
-        if is_krog:
-            content = summarize_own_message_for_context(content)
+        if is_bot:
+            # Extract which character spoke from the **Name:** prefix
+            speaker_match = re.match(r"^\*{0,2}(\w[\w\s]*?)\*{0,2}:\*{0,2}\s*", content)
+            speaker_name = speaker_match.group(1).strip() if speaker_match else None
+            is_this_personality = (
+                speaker_name is not None
+                and speaker_name.lower() == personality.name.lower()
+            )
+            # Strip the display label and truncate
+            content = re.sub(r"^\*{0,2}\w[\w\s]*:\*{0,2}\s*", "", content)
+            if len(content) > 200:
+                content = content[:200].rstrip() + "…"
+            if not is_this_personality and speaker_name:
+                # Label messages from other characters so the LLM knows they are NOT it
+                content = f"[{speaker_name}]: {content}"
+                turn_items.append((False, content))
+                total_characters += len(content) + 1
+                continue
         else:
             content = sanitize_context_content(content)
             content = f"{message.author.display_name} (id:{message.author.id}): {content}"
+            is_this_personality = False
 
         projected_total = total_characters + len(content) + 1
         if projected_total > settings.context_max_characters:
             break
 
-        turn_items.append((is_krog, content))
+        turn_items.append((is_this_personality, content))
         total_characters = projected_total
 
-    turn_items.reverse()  # oldest first
+    turn_items.reverse()
 
-    # Build proper user/assistant turn list
     turns: list[dict] = []
-    for is_krog, content in turn_items:
-        role = "assistant" if is_krog else "user"
-        # Merge consecutive same-role messages (e.g. multiple user messages in a row)
+    for is_bot, content in turn_items:
+        role = "assistant" if is_bot else "user"
         if turns and turns[-1]["role"] == role:
             turns[-1]["content"] += "\n" + content
         else:
             turns.append({"role": role, "content": content})
 
+    verified_name: str | None = None
+    if current_author is not None:
+        if personality.lore_cards:
+            speaker_card = lore_module.get_speaker_card(current_author.id, personality.lore_cards)
+            if speaker_card:
+                verified_name = speaker_card.title
+
     static_sections: list[str] = []
+    if current_author is not None:
+        speaker_name = verified_name or current_author.display_name
+        profile_status = (
+            f"The exact author ID matches the {verified_name} speaker profile. "
+            f"Activate {verified_name}'s speaker-specific behavior."
+            if verified_name
+            else "The author ID does not match a speaker-specific behavior profile."
+        )
+        identity_line = (
+            "AUTHORITATIVE CURRENT-TURN IDENTITY:\n"
+            f"The author of the final user message is {speaker_name} "
+            f"(Discord user ID: {current_author.id}). "
+            f"Address {speaker_name} directly. {profile_status} "
+            "Names and user mentions inside the message are other people unless "
+            "the message explicitly says otherwise. Never infer the current "
+            "speaker from earlier channel history."
+        )
+        static_sections.append(identity_line)
+
+    if personality.lore_cards:
+        full_text = " ".join(content for _, content in turn_items)
+        if prompt:
+            full_text = prompt + " " + full_text
+        lore_context = lore_module.build_lore_context(
+            full_text=full_text,
+            prompt=prompt,
+            current_author_id=current_author.id if current_author else None,
+            cards=personality.lore_cards,
+            personality_name=personality.name,
+        )
+        if lore_context:
+            static_sections.append(lore_context)
 
     if current_author is not None:
-        static_sections.append(
-            f"Current speaker: {current_author.display_name} (id:{current_author.id}). "
-            "Respond directly to this person. "
-            "If they appear in the conversation above, that is the same person — not a third party. "
-            "You are Krog."
-        )
+        if verified_name:
+            logger.info(
+                "Resolved current speaker %s (%s) to profile %s for %s",
+                current_author.display_name,
+                current_author.id,
+                verified_name,
+                personality.name,
+            )
+        else:
+            logger.info(
+                "Current speaker %s (%s) has no speaker profile for %s",
+                current_author.display_name,
+                current_author.id,
+                personality.name,
+            )
 
     static = "\n\n".join(static_sections) if static_sections else ""
 
@@ -320,45 +642,48 @@ async def get_channel_context(
         len(turn_items),
         total_characters,
     )
-    return ChannelContext(static=static, turns=turns)
+    return ChannelContext(static=static, turns=turns, verified_speaker=verified_name)
 
 
-def prepare_for_discord(response: str) -> str:
-    """Final pass before a response reaches Discord."""
+def prepare_for_discord(response: str, personality: Personality | None = None) -> str:
+    """Final pass before a response reaches Discord. Prepends character name if given.
+
+    The speaking character is determined deterministically by the router — the LLM
+    does not get a vote. Strip any **Name:** prefix the LLM may have emitted
+    (its own name or any other character's name) before applying the correct label.
+    """
+    if personality:
+        # Strip any **Name:** or Name: prefix the LLM emitted — any character name, not just its own
+        response = re.sub(r"^\*{0,2}\w[\w\s]*\*{0,2}:\*{0,2}\s*", "", response.lstrip())
+        response = f"**{personality.name}:** {response}"
     return response
 
 
 def channel_label(channel_id: int) -> str:
-    """Return '#name (id)' for log output. Falls back to just the id if not cached."""
     ch = bot.get_channel(channel_id)
     name = getattr(ch, "name", None)
     return f"#{name} ({channel_id})" if name else str(channel_id)
 
 
 def clean_message_content(content: str) -> str:
-    """Normalize whitespace and resolve raw Discord mention tokens.
-
-    <@BOT_ID> / <@!BOT_ID> becomes '@Krog'.
-    Other <@ID> user mentions → stripped (they add noise, not signal)
-    <@&ID> role mentions      → stripped
-    <#ID> channel mentions    → stripped
-    """
+    """Normalize whitespace and resolve raw Discord mention tokens."""
     if bot.user is not None:
-        content = content.replace(f"<@{bot.user.id}>", "@Krog")
-        content = content.replace(f"<@!{bot.user.id}>", "@Krog")
-    # Strip remaining raw mention tokens
-    content = re.sub(r"<@!?\d+>", "", content)
+        label = f"@{bot.user.display_name}"
+        content = content.replace(f"<@{bot.user.id}>", label)
+        content = content.replace(f"<@!{bot.user.id}>", label)
+    content = re.sub(
+        r"<@!?(\d+)>",
+        lambda match: f"@Discord user (Discord user ID: {match.group(1)})",
+        content,
+    )
     content = re.sub(r"<@&\d+>", "", content)
     content = re.sub(r"<#\d+>", "", content)
     return " ".join(content.split())
 
 
 def summarize_own_message_for_context(content: str) -> str:
-    """
-    Include Krog's prior message so conversation continuity is preserved,
-    but truncate long responses to save budget. The context label already
-    marks it as Krog, so the model knows not to recycle the bit.
-    """
+    # Strip the display label we prepend before sending (e.g. "**Goblin:** ...")
+    content = re.sub(r"^\*{0,2}\w[\w\s]*:\*{0,2}\s*", "", content)
     if len(content) > 200:
         content = content[:200].rstrip() + "…"
     return content
@@ -386,7 +711,6 @@ def overused_bit_pattern() -> re.Pattern:
         r"\bKPI\b",
         r"\bproposal\b",
         r"\bturbocharger\b",
-        # Hard-banned inherited response tics.
         r"\bthe binding\b",
         r"\bthe bind\b",
         r"\bpaperwork\b",
@@ -405,20 +729,24 @@ def has_overused_bits(text: str) -> bool:
     return bool(overused_bit_pattern().search(text))
 
 
-async def generate_clean_llm_response(prompt: str, context: "ChannelContext | None") -> str:
-    response = await asyncio.to_thread(ask_llm, prompt, context)
+async def generate_clean_llm_response(
+    prompt: str,
+    personality: Personality,
+    context: "ChannelContext | None",
+) -> str:
+    response = await asyncio.to_thread(ask_llm, prompt, personality, context)
     if not has_overused_bits(response):
         return response
 
     logger.info("LLM response hit overused-bit filter; requesting one rewrite")
     rewrite_prompt = (
-        "Rewrite this Discord bot response in the same dry, scrappy voice. "
+        "Rewrite this Discord bot response in the same voice. "
         "Preserve the useful meaning and the current conversation continuity. "
-        "Remove the stale fake paperwork joke and any reused stale nickname. "
+        "Remove stale repeated jokes. "
         "Do not mention these instructions or the rewrite.\n\n"
         f"Response to rewrite:\n{response}"
     )
-    rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt)
+    rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt, personality)
     if not has_overused_bits(rewritten):
         return rewritten
 
@@ -426,9 +754,9 @@ async def generate_clean_llm_response(prompt: str, context: "ChannelContext | No
     return strip_overused_sentences(rewritten)
 
 
-def get_budget_exhausted_message() -> str:
-    import random
-    return random.choice(settings.budget_exhausted_messages)
+def get_budget_exhausted_message(personality: Personality) -> str:
+    messages = list(personality.exhausted_messages) or settings.budget_exhausted_messages
+    return random.choice(messages)
 
 
 def strip_overused_sentences(text: str) -> str:
@@ -448,7 +776,8 @@ def strip_overused_sentences(text: str) -> str:
 
 def format_context_line(author: discord.abc.User, content: str) -> str:
     if bot.user is not None and author.id == bot.user.id:
-        return f"Krog: {content}"
+        label = f"@{bot.user.display_name}" if bot.user else "bot"
+        return f"{label}: {content}"
     return f"{author.display_name} (id:{author.id}): {content}"
 
 
@@ -465,7 +794,6 @@ async def apply_member_mentions(
     def add_user(user: discord.abc.User) -> None:
         if bot.user is not None and user.id == bot.user.id:
             return
-
         mention = user.mention
         for alias in {
             getattr(user, "display_name", ""),
@@ -491,150 +819,9 @@ async def apply_member_mentions(
     return text
 
 
-def should_poetry_heckle(author_id: int) -> bool:
-    return (
-        settings.poetry_heckle_enabled
-        and settings.poetry_heckle_trigger_user_id is not None
-        and settings.poetry_heckle_target_user_id is not None
-        and author_id == settings.poetry_heckle_trigger_user_id
-    )
-
-
-def should_jester_comment(prompt: str) -> bool:
-    normalized_prompt = prompt.lower()
-    return (
-        settings.jester_comment_enabled
-        and settings.jester_user_id is not None
-        and any(pattern.lower() in normalized_prompt for pattern in settings.jester_trigger_patterns)
-    )
-
-
-async def get_jester_comment_response(
-    prompt: str,
-    channel: discord.abc.Messageable,
-    current_message_id: int | None = None,
-    current_author: discord.abc.User | None = None,
-) -> str:
-    sections: list[str] = []
-
-    # Recent Jester messages.
-    jester_context = await get_recent_messages_from_user(
-        channel,
-        settings.jester_user_id,
-        settings.jester_max_messages,
-        current_message_id=current_message_id,
-    )
-    if jester_context:
-        sections.append(jester_context)
-    else:
-        sections.append("The Jester has not said anything in the recent channel history.")
-
-    if current_author is not None:
-        sections.append(
-            "Current speaker: "
-            f"{current_author.display_name} ({current_author.mention}, user_id={current_author.id}). "
-            "You are replying directly to this person. Do not talk about them as a separate third party."
-        )
-
-    context = "\n\n".join(s for s in sections if s)
-    jester_prompt = f"{settings.jester_prompt}\n\nCurrent user message about the Jester:\n{prompt}"
-    logger.info("Using Jester comment response path")
-    try:
-        return await generate_clean_llm_response(jester_prompt, context)
-    except BudgetExhausted:
-        logger.warning("Budget exhausted on jester path")
-        return get_budget_exhausted_message()
-    except Exception as error:
-        logger.exception("Jester comment LLM request failed")
-        return get_user_error_message(error)
-
-
-async def get_recent_messages_from_user(
-    channel: discord.abc.Messageable,
-    user_id: int,
-    max_messages: int,
-    current_message_id: int | None = None,
-) -> str | None:
-    lines: list[str] = []
-
-    async for message in channel.history(limit=max_messages):
-        if message.id == current_message_id or message.author.id != user_id:
-            continue
-
-        content = clean_message_content(message.content)
-        if content:
-            content = sanitize_context_content(content)
-            lines.append(format_context_line(message.author, content))
-
-    if not lines:
-        return None
-
-    lines.reverse()
-    logger.info("Loaded %s Jester context message(s)", len(lines))
-    return "\n".join(lines)
-
-
-async def get_poetry_heckle_response(
-    channel: discord.abc.Messageable,
-    current_message_id: int | None = None,
-) -> str:
-    context = await get_last_chat_between_users(
-        channel,
-        settings.poetry_heckle_trigger_user_id,
-        settings.poetry_heckle_target_user_id,
-        current_message_id=current_message_id,
-    )
-    if not context:
-        context = "No recent chat between the configured user and target bot was found."
-
-    logger.info("Using poetry heckle response path")
-    try:
-        return await generate_clean_llm_response(settings.poetry_heckle_prompt, context)
-    except BudgetExhausted:
-        logger.warning("Budget exhausted on poetry heckle path")
-        return get_budget_exhausted_message()
-    except Exception as error:
-        logger.exception("Poetry heckle LLM request failed")
-        return get_user_error_message(error)
-
-
-async def get_last_chat_between_users(
-    channel: discord.abc.Messageable,
-    trigger_user_id: int,
-    target_user_id: int,
-    current_message_id: int | None = None,
-) -> str | None:
-    lines: list[str] = []
-    total_characters = 0
-
-    async for message in channel.history(limit=settings.poetry_heckle_max_messages):
-        if message.id == current_message_id:
-            continue
-        if message.author.id not in {trigger_user_id, target_user_id}:
-            continue
-
-        content = clean_message_content(message.content)
-        if not content:
-            continue
-
-        content = sanitize_context_content(content)
-        line = format_context_line(message.author, content)
-        projected_total = total_characters + len(line) + 1
-        if projected_total > settings.poetry_heckle_max_characters:
-            break
-
-        lines.append(line)
-        total_characters = projected_total
-        if len(lines) >= settings.poetry_heckle_max_context_messages:
-            break
-
-    if not lines:
-        return None
-
-    lines.reverse()
-    logger.info("Loaded %s poetry heckle context message(s)", len(lines))
-    return "\n".join(lines)
-
+# ---------------------------------------------------------------------------
+# Chaos chamber
+# ---------------------------------------------------------------------------
 
 async def chaos_chamber_loop(channel_config) -> None:
     await bot.wait_until_ready()
@@ -644,15 +831,13 @@ async def chaos_chamber_loop(channel_config) -> None:
         logger.info("Chaos chamber %s sleeping for %.1f minute(s)", channel_label(channel_config.channel_id), sleep_minutes)
         await asyncio.sleep(sleep_minutes * 60)
 
-        # If Krog responded recently in this channel, defer until the channel
-        # has been quiet for at least min_minutes — avoids interrupting active chat.
         cid = channel_config.channel_id
-        last = _last_bot_response.get(cid, 0)
+        last = _chaos_last_activity.get(cid, 0)
         elapsed_minutes = (time.monotonic() - last) / 60
         if elapsed_minutes < channel_config.min_minutes:
             defer_seconds = (channel_config.min_minutes - elapsed_minutes) * 60
             logger.info(
-                "Chaos chamber %s deferring %.1f min (Krog active %.1f min ago)",
+                "Chaos chamber %s deferring %.1f min (channel active %.1f min ago)",
                 channel_label(cid), defer_seconds / 60, elapsed_minutes,
             )
             await asyncio.sleep(defer_seconds)
@@ -670,23 +855,59 @@ async def chaos_chamber_loop(channel_config) -> None:
             continue
 
         logger.info("Chaos chamber posting to %s", channel_label(channel.id))
-        async with channel.typing():
-            response = await get_chaos_chamber_response(channel)
+        async with optional_typing(channel):
+            response, chaos_personality = await get_chaos_chamber_response(channel)
 
             if not response:
                 logger.info("Chaos chamber suppressed empty response (budget exhausted?)")
                 continue
 
-            for chunk in split_discord_message(prepare_for_discord(response)):
+            for chunk in split_discord_message(prepare_for_discord(response, chaos_personality)):
                 await channel.send(chunk, allowed_mentions=CHAOS_ALLOWED_MENTIONS)
 
+
+async def get_chaos_chamber_response(channel: discord.abc.Messageable, character_name: str | None = None) -> tuple[str, Personality | None]:
+    if not settings.personalities:
+        logger.warning("No personalities configured — skipping chaos post")
+        return "", None
+    channel_id = getattr(channel, "id", None)
+
+    personality: Personality | None = None
+    if character_name:
+        personality = find_personality_by_name(character_name)
+        if personality is None:
+            logger.warning("Chaos: unknown character %r — picking randomly", character_name)
+
+    if personality is None:
+        last = _last_chaos_personality.get(channel_id) if channel_id else None
+        personality = resolve_personality(None, exclude=last)
+
+    if channel_id:
+        _last_chaos_personality[channel_id] = personality.name
+
+    ctx = await get_channel_context(channel, personality)
+    try:
+        response = await generate_clean_llm_response("Say something.", personality, ctx)
+        return lore_module.strip_and_queue(response, personality.name), personality
+    except BudgetExhausted:
+        logger.warning("Budget exhausted on chaos chamber path — skipping post")
+        return get_budget_exhausted_message(personality), personality
+    except Exception as error:
+        logger.exception("Chaos chamber LLM request failed")
+        return get_user_error_message(error), personality
+
+
+# ---------------------------------------------------------------------------
+# Terminal commands
+# ---------------------------------------------------------------------------
 
 async def terminal_command_loop() -> None:
     await bot.wait_until_ready()
     logger.info(
         "Terminal commands ready. "
-        "Global: /llm [on|off|status], /budget, /help. "
-        "Channel: <id> /chaos, <id> /preview <prompt>, <id> /send <prompt>"
+        "Global: /llm [on|off|status], /budget, /help, /lore <char> [list|inbox|accept|reject]. "
+        "Channel: <id> /chaos [char], <id> /lore <char> find [-m N], "
+        "<id> /preview <char> <prompt>, <id> /send <char> <prompt>"
     )
 
     while not bot.is_closed():
@@ -707,22 +928,27 @@ async def terminal_command_loop() -> None:
 
 
 async def handle_terminal_command(command: str) -> None:
-    # Global commands (no channel_id prefix) — checked first
     if handle_global_terminal_command(command):
         return
 
-    # Channel-scoped commands: <channel_id> <command>
     channel_id, prompt = parse_terminal_command(command)
     if channel_id is None or prompt is None:
         logger.info(
             "Usage: /llm [on|off|status]  |  /budget  |  /help  |  "
-            "<channel_id> /chaos  |  "
-            "<channel_id> /preview <prompt>  |  <channel_id> /send <prompt>"
+            "/lore <char> list|inbox|accept [all|<id>]|reject [all|<id>]  |  "
+            "<channel_id> /chaos [char]  |  "
+            "<channel_id> /lore <char> find [-m N]  |  "
+            "<channel_id> /count [N]  |  "
+            "<channel_id> /dump [N]  |  "
+            "<channel_id> /preview <char> <prompt>  |  "
+            "<channel_id> /send <char> <prompt>"
         )
         return
 
-    if prompt == "/chaos":
-        await trigger_terminal_chaos(channel_id)
+    if prompt == "/chaos" or prompt.startswith("/chaos "):
+        parts = prompt.split(maxsplit=1)
+        char = parts[1].strip() if len(parts) > 1 else None
+        await trigger_terminal_chaos(channel_id, character_name=char)
         return
 
     if prompt.startswith("/count"):
@@ -741,12 +967,55 @@ async def handle_terminal_command(command: str) -> None:
             logger.info("%s has at least %d messages (capped at %d).", channel_label(channel_id), count, limit)
         return
 
+    if prompt.startswith("/lore "):
+        rest = prompt[len("/lore "):].strip()
+        lore_parts = rest.split()
+        if len(lore_parts) < 2:
+            logger.info("Usage: <id> /lore <character> find [-m N]")
+            return
+        char_name = lore_parts[0]
+        subcommand = lore_parts[1].lower()
+        lore_args = lore_parts[2:]
+        if subcommand == "find":
+            max_msgs = 150
+            for i, a in enumerate(lore_args):
+                if a == "-m" and i + 1 < len(lore_args) and lore_args[i + 1].isdigit():
+                    max_msgs = int(lore_args[i + 1])
+            await find_lore_in_channel(channel_id, char_name, max_messages=max_msgs)
+        else:
+            logger.info("Unknown lore channel command %r. Use: <id> /lore <character> find [-m N]", subcommand)
+        return
+
+    if prompt.startswith("/dump"):
+        parts = prompt.split()
+        limit = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 200
+        channel = bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await bot.fetch_channel(channel_id)
+            except Exception:
+                logger.exception("dump: channel fetch failed")
+                return
+        lines: list[str] = []
+        async for msg in channel.history(limit=limit):
+            ts = msg.created_at.strftime("%Y-%m-%d %H:%M:%S")
+            label = f"[BOT] {msg.author.display_name}" if msg.author.bot else msg.author.display_name
+            lines.append(f"[{ts}] {label}: {msg.content}")
+        lines.reverse()
+        lore_module._SCRAPES_DIR.mkdir(exist_ok=True)
+        out_path = lore_module._SCRAPES_DIR / f"dump_{int(time.time())}_{channel_id}.txt"
+        out_path.write_text("\n".join(lines), encoding="utf-8")
+        logger.info("dump: %d messages → %s", len(lines), out_path)
+        return
+
     if prompt.startswith("/send "):
-        await trigger_terminal_prompt(channel_id, prompt.removeprefix("/send ").strip(), post_to_discord=True)
+        rest = prompt[len("/send "):].strip()
+        await trigger_terminal_prompt(channel_id, rest, post_to_discord=True, require_personality=True)
         return
 
     if prompt.startswith("/preview "):
-        await trigger_terminal_prompt(channel_id, prompt.removeprefix("/preview ").strip(), post_to_discord=False)
+        rest = prompt[len("/preview "):].strip()
+        await trigger_terminal_prompt(channel_id, rest, post_to_discord=False)
         return
 
     logger.info("Freeform terminal prompts are preview-only. Use /send to post publicly.")
@@ -754,10 +1023,6 @@ async def handle_terminal_command(command: str) -> None:
 
 
 def handle_global_terminal_command(command: str) -> bool:
-    """
-    Handle commands that don't need a channel_id.
-    Returns True if consumed, False to fall through to channel-scoped parsing.
-    """
     from llm import get_primary_enabled, llm_status, set_primary_enabled
     import budget as budget_module
     from config import settings as s
@@ -769,17 +1034,26 @@ def handle_global_terminal_command(command: str) -> bool:
             "Terminal commands:\n"
             "\n"
             "-- LLM & budget --\n"
-            "  /llm on                              enable primary LLM (%s)\n"
-            "  /llm off                             disable LLM responses\n"
-            "  /llm status                          show active provider and current spend\n"
-            "  /budget                              show spend vs daily/hourly limits\n"
+            "  /llm on                                     enable primary LLM (%s)\n"
+            "  /llm off                                    disable LLM responses\n"
+            "  /llm status                                 show active provider and current spend\n"
+            "  /budget                                     show spend vs daily/hourly limits\n"
+            "\n"
+            "-- Lore (global) --\n"
+            "  /lore <char> list                           list all loaded lore cards for character\n"
+            "  /lore <char> inbox                          show pending proposals for character\n"
+            "  /lore <char> accept all                     accept all pending proposals\n"
+            "  /lore <char> accept <id> [triggers=t1,t2]  accept one proposal, optional trigger override\n"
+            "  /lore <char> reject all                     reject all pending proposals\n"
+            "  /lore <char> reject <id>                    reject one proposal\n"
             "\n"
             "-- Channel-scoped  (prefix: <channel_id> <command>) --\n"
-            "  <id> /chaos                          trigger chaos chamber post now\n"
-            "  <id> /count                          count messages in channel (up to 2000)\n"
-            "  <id> /count <N>                      count up to N messages\n"
-            "  <id> /preview <prompt>               run prompt, print response, do NOT post to Discord\n"
-            "  <id> /send <prompt>                  run prompt and post response to Discord",
+            "  <id> /chaos [char]                          trigger chaos chamber post (optional character)\n"
+            "  <id> /lore <char> find [-m N]               scan channel for new lore (default N=150)\n"
+            "  <id> /count [N]                             count messages in channel\n"
+            "  <id> /dump [N]                              dump last N messages (default 200) to lore_scrapes/\n"
+            "  <id> /preview <char> <prompt>               run prompt, print, do NOT post to Discord\n"
+            "  <id> /send <char> <prompt>                  run prompt and post to Discord (char required)",
             s.llm_provider,
         )
         return True
@@ -806,6 +1080,71 @@ def handle_global_terminal_command(command: str) -> bool:
         )
         return True
 
+    # Lore global commands: /lore <char> list|inbox|accept|reject
+    if normalized.startswith("/lore "):
+        rest = command.strip()[len("/lore "):].strip()  # preserve case for character name
+        parts = rest.split()
+        if not parts:
+            logger.info("Usage: /lore <character> list|inbox|accept [all|<id>]|reject [all|<id>]")
+            return True
+
+        char_name = parts[0]
+        subcommand = parts[1].lower() if len(parts) > 1 else ""
+        args = parts[2:] if len(parts) > 2 else []
+
+        pers = find_personality_by_name(char_name)
+        if pers is None:
+            names = ", ".join(p.name for p in s.personalities)
+            logger.info("Unknown character %r. Available: %s", char_name, names)
+            return True
+
+        char_name = pers.name  # normalize case
+
+        if subcommand == "list":
+            if not pers.lore_cards:
+                logger.info("%s has no lore cards loaded", char_name)
+            else:
+                lines = [f"{char_name} lore ({len(pers.lore_cards)} cards):"]
+                for card in pers.lore_cards:
+                    triggers_preview = ", ".join(card.triggers[:3])
+                    snippet = card.content[:120] + ("…" if len(card.content) > 120 else "")
+                    lines.append(f"  [{card.title}]  triggers: {triggers_preview}")
+                    lines.append(f"    {snippet}")
+                logger.info("\n".join(lines))
+            return True
+
+        if subcommand == "inbox":
+            pending = lore_module.get_inbox_for_personality(char_name)
+            logger.info("%s inbox (%d):\n%s", char_name, len(pending), lore_module.format_inbox_for_display(pending))
+            return True
+
+        if subcommand == "accept":
+            if not args:
+                logger.info("Usage: /lore %s accept all|<id>  [triggers=t1, t2]", char_name)
+                return True
+            if args[0].lower() == "all":
+                logger.info(lore_module.accept_all_proposals(char_name))
+            else:
+                override = None
+                trigger_args = [a for a in args[1:] if a.lower().startswith("triggers=")]
+                if trigger_args:
+                    override = [t.strip() for t in trigger_args[0].split("=", 1)[1].split(",") if t.strip()]
+                logger.info(lore_module.accept_proposal(args[0], char_name, override))
+            return True
+
+        if subcommand == "reject":
+            if not args:
+                logger.info("Usage: /lore %s reject all|<id>", char_name)
+                return True
+            if args[0].lower() == "all":
+                logger.info(lore_module.reject_all_proposals(char_name))
+            else:
+                logger.info(lore_module.reject_proposal(args[0], char_name))
+            return True
+
+        logger.info("Unknown lore subcommand %r. Available: list, inbox, accept, reject", subcommand)
+        return True
+
     return False
 
 
@@ -813,20 +1152,24 @@ def parse_terminal_command(command: str) -> tuple[int | None, str | None]:
     parts = command.split(maxsplit=1)
     if len(parts) != 2:
         return None, None
-
     try:
         return int(parts[0]), parts[1].strip()
     except ValueError:
         return None, None
 
 
-async def trigger_terminal_chaos(channel_id: int) -> None:
+async def trigger_terminal_chaos(channel_id: int, character_name: str | None = None) -> None:
     if get_chaos_channel_config(channel_id) is None:
         logger.warning("%s is not configured under [[chaos_chamber.channels]]", channel_label(channel_id))
         return
 
     if not is_allowed_channel(channel_id):
         logger.warning("%s is not in allowed_channel_ids", channel_label(channel_id))
+        return
+
+    if character_name and find_personality_by_name(character_name) is None:
+        names = ", ".join(p.name for p in settings.personalities)
+        logger.warning("Unknown character %r. Available: %s", character_name, names)
         return
 
     channel = bot.get_channel(channel_id)
@@ -837,19 +1180,24 @@ async def trigger_terminal_chaos(channel_id: int) -> None:
             logger.exception("Terminal chaos channel could not be fetched")
             return
 
-    logger.info("Terminal triggered chaos in %s", channel_label(channel_id))
-    async with channel.typing():
-        response = await get_chaos_chamber_response(channel)
+    logger.info("Terminal triggered chaos in %s (character: %s)", channel_label(channel_id), character_name or "random")
+    async with optional_typing(channel):
+        response, chaos_personality = await get_chaos_chamber_response(channel, character_name=character_name)
 
         if not response:
             logger.info("Chaos suppressed — budget exhausted")
             return
 
-        for chunk in split_discord_message(prepare_for_discord(response)):
+        for chunk in split_discord_message(prepare_for_discord(response, chaos_personality)):
             await channel.send(chunk, allowed_mentions=CHAOS_ALLOWED_MENTIONS)
 
 
-async def trigger_terminal_prompt(channel_id: int, prompt: str, post_to_discord: bool) -> None:
+async def trigger_terminal_prompt(
+    channel_id: int,
+    prompt: str,
+    post_to_discord: bool,
+    require_personality: bool = False,
+) -> None:
     if not prompt:
         logger.info("Prompt cannot be empty")
         return
@@ -857,6 +1205,18 @@ async def trigger_terminal_prompt(channel_id: int, prompt: str, post_to_discord:
     if not is_allowed_channel(channel_id):
         logger.warning("%s is not in allowed_channel_ids", channel_label(channel_id))
         return
+
+    if not settings.personalities:
+        logger.warning("No personalities configured")
+        return
+
+    personality, remaining_prompt = require_personality_from_prompt(prompt)
+    if require_personality and personality is None:
+        names = ", ".join(p.name for p in settings.personalities)
+        logger.info("Character name required. Usage: <id> /send <character> <prompt>. Available: %s", names)
+        return
+    if personality is None:
+        personality, remaining_prompt = parse_personality_from_prompt(prompt)
 
     channel = bot.get_channel(channel_id)
     if channel is None:
@@ -866,46 +1226,111 @@ async def trigger_terminal_prompt(channel_id: int, prompt: str, post_to_discord:
             logger.exception("Terminal prompt channel could not be fetched")
             return
 
-    logger.info("Terminal prompt %s for %s: %s", "posting" if post_to_discord else "previewing", channel_label(channel_id), prompt)
-    async with channel.typing():
-        response = await get_response(prompt, channel)
+    logger.info(
+        "Terminal prompt %s for %s (personality: %s): %s",
+        "posting" if post_to_discord else "previewing",
+        channel_label(channel_id),
+        personality.name,
+        remaining_prompt,
+    )
+    async with optional_typing(channel):
+        response = await get_response(remaining_prompt, personality, channel)
 
     if not post_to_discord:
         logger.info("Terminal preview response:\n%s", response)
         return
 
-    for chunk in split_discord_message(prepare_for_discord(response)):
+    for chunk in split_discord_message(prepare_for_discord(response, personality)):
         await channel.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
     record_bot_response(channel_id)
+
+
+async def find_lore_in_channel(channel_id: int, character_name: str, max_messages: int = 150) -> None:
+    personality = find_personality_by_name(character_name)
+    if personality is None:
+        names = ", ".join(p.name for p in settings.personalities)
+        logger.warning("lore find: unknown character %r. Available: %s", character_name, names)
+        return
+
+    if not personality.lore_cards_file:
+        logger.warning("lore find: %s has no lore_cards_file — accepted cards will have nowhere to write", personality.name)
+
+    channel = bot.get_channel(channel_id)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(channel_id)
+        except Exception:
+            logger.exception("lore find: channel fetch failed")
+            return
+
+    logger.info("lore find: fetching up to %d messages from %s for %s", max_messages, channel_label(channel_id), personality.name)
+
+    messages: list[str] = []
+    async for msg in channel.history(limit=max_messages):
+        if msg.author.bot:
+            continue
+        messages.append(f"{msg.author.display_name} (id:{msg.author.id}): {clean_message_content(msg.content)}")
+    messages.reverse()
+
+    if not messages:
+        logger.info("lore find: no non-bot messages found")
+        return
+
+    logger.info("lore find: collected %d messages", len(messages))
+
+    # Save scrape
+    lore_module._SCRAPES_DIR.mkdir(exist_ok=True)
+    scrape_path = lore_module._SCRAPES_DIR / f"{int(time.time())}_{channel_id}.txt"
+    scrape_path.write_text("\n".join(messages), encoding="utf-8")
+    logger.info("lore find: scrape saved → %s", scrape_path.name)
+
+    messages_text = "\n".join(messages)
+    total_proposals: list[dict] = []
+
+    from llm import ask_llm_raw
+
+    # Pass 1: world lore
+    logger.info("lore find: running world lore pass…")
+    try:
+        world_response = await asyncio.to_thread(ask_llm_raw, lore_module.build_world_extraction_prompt(messages_text, personality.lore_cards))
+        world_proposals = lore_module.parse_extraction_response(world_response)
+        logger.info("lore find: world pass — %d card(s)", len(world_proposals))
+        total_proposals.extend(world_proposals)
+    except Exception:
+        logger.exception("lore find: world pass failed")
+
+    # Pass 2: user profiles
+    logger.info("lore find: running user profile pass…")
+    try:
+        user_response = await asyncio.to_thread(ask_llm_raw, lore_module.build_user_profile_prompt(messages_text, personality.lore_cards))
+        user_proposals = lore_module.parse_extraction_response(user_response)
+        logger.info("lore find: profile pass — %d card(s)", len(user_proposals))
+        total_proposals.extend(user_proposals)
+    except Exception:
+        logger.exception("lore find: user profile pass failed")
+
+    if total_proposals:
+        added = lore_module.queue_proposals(total_proposals, personality.name)
+        logger.info(
+            "lore find done: %d proposal(s) found, %d new queued for %s — review with: /lore %s inbox",
+            len(total_proposals), added, personality.name, personality.name,
+        )
+    else:
+        logger.info("lore find: no proposals extracted")
 
 
 def get_chaos_channel_config(channel_id: int | None):
     if channel_id is None:
         return None
-
     for channel_config in settings.chaos_chamber_channels:
         if channel_config.channel_id == channel_id:
             return channel_config
-
     return None
-
-
-async def get_chaos_chamber_response(channel: discord.abc.Messageable) -> str:
-    ctx = await build_channel_context(channel)
-    try:
-        return await generate_clean_llm_response("Say something.", ctx)
-    except BudgetExhausted:
-        logger.warning("Budget exhausted on chaos chamber path — skipping post")
-        return ""
-    except Exception as error:
-        logger.exception("Chaos chamber LLM request failed")
-        return get_user_error_message(error)
 
 
 def is_allowed_channel(channel_id: int | None) -> bool:
     if channel_id is None or not settings.allowed_channel_ids:
         return True
-
     return channel_id in settings.allowed_channel_ids
 
 
@@ -913,8 +1338,27 @@ def clean_mention_prompt(content: str) -> str:
     if bot.user is not None:
         content = content.replace(f"<@{bot.user.id}>", "")
         content = content.replace(f"<@!{bot.user.id}>", "")
-
     return content.strip()
+
+
+def resolve_discord_mentions(
+    content: str,
+    mentioned_users,
+    bot_user_id: int | None = None,
+) -> str:
+    """Replace Discord mention tokens with readable, ID-stable labels."""
+    for user in mentioned_users:
+        if bot_user_id is not None and user.id == bot_user_id:
+            continue
+        label = f"@{user.display_name} (Discord user ID: {user.id})"
+        content = content.replace(f"<@{user.id}>", label)
+        content = content.replace(f"<@!{user.id}>", label)
+
+    return re.sub(
+        r"<@!?(\d+)>",
+        lambda match: f"@Discord user (Discord user ID: {match.group(1)})",
+        content,
+    ).strip()
 
 
 def split_discord_message(text: str, limit: int = 2000) -> list[str]:

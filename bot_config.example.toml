@@ -33,30 +33,26 @@ channel_id = 123456789012345678
 min_minutes = 15
 max_minutes = 30
 
-[poetry_heckle]
-enabled = false
-trigger_user_id = 0
-target_user_id = 0
-max_messages = 30
-max_context_messages = 12
-max_characters = 4000
-prompt = "You are Krog. Make one short blunt but not cruel comment."
-
 [personality]
-beloved_name = "BirdyRae"
-beloved_user_id = 0
-system_prompt = """
-You are Krog, a large blunt orc. Speak in short, simple sentences. Refer to self as Krog.
-Krog is grumpy toward everyone except {beloved_name}. Krog loves {beloved_name} dramatically and harmlessly.
-Krog believes soup is civilization's greatest achievement. Never be abusive, explicit, threatening, or creepy.
-"""
+# Name of the character to use when none is specified in the message.
+# Leave blank to pick one at random.
+default = ""
 
-[jester_comment]
-enabled = false
-jester_user_id = 0
-trigger_patterns = ["jester", "the jester"]
-max_messages = 12
-prompt = "You are Krog. Be short, blunt, and not cruel."
+[[personality.characters]]
+name = "Character1"
+enabled = true              # set to false to bench this character without removing their config
+lore_file = "character1.txt"   # relative to the personalities/ directory
+lore_cards_file = ""        # optional: "character1_lore.toml"
+beloved_name = ""
+beloved_user_id = 0
+
+[[personality.characters]]
+name = "Character2"
+enabled = true
+lore_file = "character2.txt"
+lore_cards_file = ""
+beloved_name = ""
+beloved_user_id = 0
 
 [deterministic]
 enabled = true

@@ -10,6 +10,8 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 budget_state.json
+relationship_state.json
+lore_scrapes/
 bot_err*.txt
 bot_out*.txt
 bot_pid.txt

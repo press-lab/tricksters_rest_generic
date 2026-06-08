@@ -5,11 +5,11 @@ from anthropic import Anthropic
 from openai import OpenAI
 
 import budget
-from config import settings
+from config import settings, Personality
+from lore import LORE_CAPTURE_INSTRUCTION
 
 logger = logging.getLogger("discord_ask_bot.llm")
 
-# Runtime toggle — can be flipped without restarting via terminal commands.
 _primary_lock = threading.Lock()
 _primary_enabled: bool = settings.llm_primary_enabled
 
@@ -65,9 +65,9 @@ else:
     )
 
 
-def ask_llm(prompt: str, context: "ChannelContext | None" = None) -> str:
+def ask_llm(prompt: str, personality: Personality, context: "ChannelContext | None" = None) -> str:
     """
-    Call DeepSeek. Raises BudgetExhausted if limits are hit.
+    Call the configured LLM. Raises BudgetExhausted if limits are hit.
     Raises on API failure — no fallback.
     """
     if not get_primary_enabled():
@@ -81,7 +81,7 @@ def ask_llm(prompt: str, context: "ChannelContext | None" = None) -> str:
         logger.warning("Budget exceeded (%s) — hard stop", reason)
         raise BudgetExhausted(reason)
 
-    messages = _build_messages(prompt, context)
+    messages = _build_messages(prompt, personality, context)
     try:
         response = _create_completion(messages)
     except Exception:
@@ -128,26 +128,42 @@ def _completion_result(response) -> tuple[str, int | None, int | None]:
     )
 
 
-def _build_messages(prompt: str, context: "ChannelContext | str | None") -> list[dict]:
+def ask_llm_raw(prompt: str) -> str:
+    """Direct LLM call for extraction tasks. No personality system prompt, no budget check."""
+    messages = [{"role": "user", "content": prompt}]
+    response = _create_completion(messages)
+    text, input_tokens, output_tokens = _completion_result(response)
+    if input_tokens is not None and output_tokens is not None:
+        cost = budget.cost_for_usage(settings.llm_model, input_tokens, output_tokens)
+        budget.record_spend(cost)
+        logger.info("Raw LLM call: %d in / %d out / $%.5f", input_tokens, output_tokens, cost)
+    return text
+
+
+def _build_messages(prompt: str, personality: Personality, context: "ChannelContext | None") -> list[dict]:
+    rs = personality.response_style
     response_style = (
-        f"Response length target: {settings.response_style_min_words}-"
-        f"{settings.response_style_max_words} words for normal social replies.\n"
-        f"{settings.response_style_instruction}"
+        f"Keep your response under {rs.max_words} words. "
+        f"Aim for at least {rs.min_words} words. "
+        "Always finish your final sentence completely. Never trail off or end mid-sentence."
     )
 
-    messages: list[dict] = [
-        {"role": "system", "content": settings.system_prompt},
-        {"role": "system", "content": response_style},
-    ]
+    messages: list[dict] = []
+    if context is not None and context.static:
+        # Current-turn identity is deliberately first so it cannot be buried
+        # beneath personality, lore-capture, or channel-history instructions.
+        messages.append({"role": "system", "content": context.static})
 
-    if context:
-        if isinstance(context, str):
-            messages.append({"role": "system", "content": context})
-        else:
-            if context.static:
-                messages.append({"role": "system", "content": context.static})
-            if context.turns:
-                messages.extend(context.turns)
+    messages.extend([
+        {"role": "system", "content": personality.system_prompt},
+        {"role": "system", "content": f"Do not start your response with your name or any label. Do not write '{personality.name}:' or '**{personality.name}:**'. Speak directly."},
+        {"role": "system", "content": response_style},
+        {"role": "system", "content": LORE_CAPTURE_INSTRUCTION},
+    ])
+
+    if context is not None:
+        if context.turns:
+            messages.extend(context.turns)
 
     messages.append({"role": "user", "content": prompt})
 

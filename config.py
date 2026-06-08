@@ -12,6 +12,7 @@ except ModuleNotFoundError:
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "bot_config.toml"
+PERSONALITIES_DIR = BASE_DIR / "personalities"
 load_dotenv(BASE_DIR / ".env")
 
 
@@ -25,10 +26,42 @@ PROVIDER_DEFAULTS = {
 
 
 @dataclass(frozen=True)
+class LoreCard:
+    title: str
+    triggers: tuple[str, ...]
+    content: str
+    # Speaker-only cards contain behavior that is safe only when this user is
+    # the exact author of the current message.
+    speaker_only: bool = False
+
+
+@dataclass(frozen=True)
 class ChaosChannel:
     channel_id: int
     min_minutes: float
     max_minutes: float
+
+
+@dataclass(frozen=True)
+class ResponseStyle:
+    min_words: int
+    max_words: int
+
+
+@dataclass(frozen=True)
+class Personality:
+    name: str
+    system_prompt: str
+    exhausted_messages: tuple[str, ...]
+    lore_cards: tuple[LoreCard, ...]
+    lore_cards_file: str | None
+    response_style: ResponseStyle
+    # Hidden: parses and responds but not listed in no-name prompt or slash commands
+    hidden: bool
+    # If non-empty, only these users (by Discord ID or display name) can trigger this personality
+    trigger_users: frozenset[str]
+    # 1-in-N chance of ignoring a call (0 = never ignore)
+    ignore_chance: int
 
 
 @dataclass(frozen=True)
@@ -37,7 +70,7 @@ class Settings:
     discord_guild_id: int
     allowed_channel_ids: frozenset[int]
     message_content_intent: bool
-    # LLM (DeepSeek)
+    # LLM
     llm_primary_enabled: bool
     llm_provider: str
     llm_api_key: str
@@ -45,16 +78,17 @@ class Settings:
     llm_base_url: str
     llm_model: str
     llm_timeout_seconds: float
-    # Spend limits (USD) — hard enforced, no fallback
+    # Spend limits
     budget_daily_limit_usd: float
     budget_hourly_limit_usd: float
     budget_exhausted_messages: list[str]
-    beloved_name: str
-    beloved_user_id: int | None
-    system_prompt: str
+    # Personalities
+    personalities: tuple[Personality, ...]
+    default_personality: str | None
+    # Response style (global defaults; overridden per personality)
     response_style_min_words: int
     response_style_max_words: int
-    response_style_instruction: str
+    # Misc
     respond_to_mentions: bool
     deterministic_enabled: bool
     deterministic_responses: list[dict]
@@ -65,18 +99,6 @@ class Settings:
     context_max_characters: int
     context_include_bot_messages: bool
     chaos_chamber_channels: tuple[ChaosChannel, ...]
-    poetry_heckle_enabled: bool
-    poetry_heckle_trigger_user_id: int | None
-    poetry_heckle_target_user_id: int | None
-    poetry_heckle_max_messages: int
-    poetry_heckle_max_context_messages: int
-    poetry_heckle_max_characters: int
-    poetry_heckle_prompt: str
-    jester_comment_enabled: bool
-    jester_user_id: int | None
-    jester_trigger_patterns: list[str]
-    jester_max_messages: int
-    jester_prompt: str
 
 
 def required(name: str) -> str:
@@ -90,22 +112,19 @@ def optional_int(name: str) -> int | None:
     value = os.getenv(name)
     if not value:
         return None
-
     return int(value)
 
 
 def load_settings() -> Settings:
     config = load_bot_config()
     llm_config = config.get("llm", {})
-    personality_config = config.get("personality", {})
     response_style_config = config.get("response_style", {})
     discord_config = config.get("discord", {})
     deterministic_config = config.get("deterministic", {})
     error_config = config.get("errors", {})
     context_config = config.get("context", {})
     chaos_config = config.get("chaos_chamber", {})
-    poetry_heckle_config = config.get("poetry_heckle", {})
-    jester_config = config.get("jester_comment", {})
+    personality_config = config.get("personality", {})
 
     provider = llm_config.get("provider", "deepseek").lower()
     if provider not in PROVIDER_DEFAULTS:
@@ -122,24 +141,11 @@ def load_settings() -> Settings:
         raise RuntimeError(f"Missing {defaults['key_env']} or OPENAI_API_KEY")
 
     budget_config = config.get("budget", {})
-    beloved_name = str(personality_config.get("beloved_name", "BirdyRae")).strip()
-    beloved_user_id = optional_config_int(personality_config, "beloved_user_id")
-    system_prompt = personality_config.get(
-        "system_prompt",
-        "You are Krog. Krog speaks simply and briefly.",
-    ).replace("{beloved_name}", beloved_name)
-    if beloved_user_id is not None:
-        system_prompt += (
-            "\n\n== BELOVED IDENTITY ==\n"
-            f"{beloved_name}'s Discord user ID is {beloved_user_id}. "
-            "Only treat the current speaker as Krog's beloved when the supplied "
-            f"speaker ID is exactly {beloved_user_id}. A matching name is not enough."
-        )
 
     return Settings(
         discord_token=required("DISCORD_TOKEN"),
         discord_guild_id=int(required("DISCORD_GUILD_ID")),
-        allowed_channel_ids=frozenset(int(channel_id) for channel_id in discord_config.get("allowed_channel_ids", [])),
+        allowed_channel_ids=frozenset(int(cid) for cid in discord_config.get("allowed_channel_ids", [])),
         message_content_intent=bool(discord_config.get("message_content_intent", False)),
         llm_primary_enabled=bool(llm_config.get("primary_enabled", True)),
         llm_provider=provider,
@@ -154,21 +160,16 @@ def load_settings() -> Settings:
         budget_daily_limit_usd=float(budget_config.get("daily_limit_usd", 0.50)),
         budget_hourly_limit_usd=float(budget_config.get("hourly_limit_usd", 0.10)),
         budget_exhausted_messages=budget_config.get("exhausted_messages", [
-            "Krog is out finding soup. Try later.",
+            "Out finding soup. Try later.",
             "The well is dry. Try again later.",
             "Spent. Not taking questions until the hour turns.",
-            "Krog has spent today's spirit coins.",
+            "Spirit coins depleted.",
             "The ether is tapped. Come back later.",
         ]),
-        beloved_name=beloved_name,
-        beloved_user_id=beloved_user_id,
-        system_prompt=system_prompt,
-        response_style_min_words=int(response_style_config.get("min_words", 95)),
-        response_style_max_words=int(response_style_config.get("max_words", 210)),
-        response_style_instruction=response_style_config.get(
-            "instruction",
-            "Aim for a fuller social reply: enough for one funny premise, one escalation, one practical-but-dumb next step, and a clean closing jab. Short direct answers can be shorter; avoid giant monologues unless the user asks for one. Vary the structure from reply to reply. Avoid the overused fake paperwork naming bit.",
-        ),
+        personalities=load_personalities(personality_config, response_style_config),
+        default_personality=personality_config.get("default", "") or None,
+        response_style_min_words=int(response_style_config.get("min_words", 15)),
+        response_style_max_words=int(response_style_config.get("max_words", 120)),
         respond_to_mentions=bool(discord_config.get("respond_to_mentions", True)),
         deterministic_enabled=bool(deterministic_config.get("enabled", True)),
         deterministic_responses=deterministic_config.get("responses", []),
@@ -179,40 +180,91 @@ def load_settings() -> Settings:
         context_max_characters=int(context_config.get("max_characters", 8000)),
         context_include_bot_messages=bool(context_config.get("include_bot_messages", False)),
         chaos_chamber_channels=load_chaos_channels(chaos_config),
-        poetry_heckle_enabled=bool(poetry_heckle_config.get("enabled", False)),
-        poetry_heckle_trigger_user_id=optional_config_int(poetry_heckle_config, "trigger_user_id"),
-        poetry_heckle_target_user_id=optional_config_int(poetry_heckle_config, "target_user_id"),
-        poetry_heckle_max_messages=int(poetry_heckle_config.get("max_messages", 30)),
-        poetry_heckle_max_context_messages=int(poetry_heckle_config.get("max_context_messages", 12)),
-        poetry_heckle_max_characters=int(poetry_heckle_config.get("max_characters", 4000)),
-        poetry_heckle_prompt=poetry_heckle_config.get(
-            "prompt",
-            "Make one short snarky but not mean comment about the target bot's poetry or way of speaking.",
-        ),
-        jester_comment_enabled=bool(jester_config.get("enabled", True)),
-        jester_user_id=optional_config_int(jester_config, "jester_user_id"),
-        jester_trigger_patterns=jester_config.get("trigger_patterns", ["jester"]),
-        jester_max_messages=int(jester_config.get("max_messages", 12)),
-        jester_prompt=jester_config.get(
-            "prompt",
-            "Make one short snarky but not mean comment about the Jester based on the provided context.",
-        ),
+    )
+
+
+def load_personalities(personality_config: dict, response_style_config: dict) -> tuple[Personality, ...]:
+    global_min = int(response_style_config.get("min_words", 15))
+    global_max = int(response_style_config.get("max_words", 120))
+
+    result = []
+    for char in personality_config.get("characters", []):
+        if not bool(char.get("enabled", True)):
+            continue
+        name = str(char["name"])
+        lore_file = PERSONALITIES_DIR / str(char["lore_file"])
+        if not lore_file.exists():
+            raise RuntimeError(f"Personality lore file not found: {lore_file}")
+        system_prompt = lore_file.read_text(encoding="utf-8").strip()
+
+        beloved_name = str(char.get("beloved_name", "")).strip()
+        beloved_user_id = optional_config_int(char, "beloved_user_id")
+
+        if beloved_name:
+            system_prompt = system_prompt.replace("{beloved_name}", beloved_name)
+        if beloved_user_id:
+            system_prompt += (
+                f"\n\n== BELOVED IDENTITY ==\n"
+                f"{beloved_name}'s Discord user ID is {beloved_user_id}. "
+                "Only treat the current speaker as beloved when the supplied "
+                f"speaker ID is exactly {beloved_user_id}. A matching name is not enough."
+            )
+
+        rs = char.get("response_style", {})
+        response_style = ResponseStyle(
+            min_words=int(rs.get("min_words", global_min)),
+            max_words=int(rs.get("max_words", global_max)),
+        )
+
+        exhausted_messages = tuple(char.get("exhausted_messages", []))
+        lore_cards_file = str(char.get("lore_cards_file", "")).strip() or None
+        lore_cards = load_lore_cards(lore_cards_file) if lore_cards_file else ()
+        hidden = bool(char.get("hidden", False))
+        trigger_users = frozenset(str(u).strip() for u in char.get("trigger_users", []) if str(u).strip())
+        ignore_chance = int(char.get("ignore_chance", 0))
+        result.append(Personality(
+            name=name,
+            system_prompt=system_prompt,
+            exhausted_messages=exhausted_messages,
+            lore_cards=lore_cards,
+            lore_cards_file=lore_cards_file,
+            response_style=response_style,
+            hidden=hidden,
+            trigger_users=trigger_users,
+            ignore_chance=ignore_chance,
+        ))
+    return tuple(result)
+
+
+def load_lore_cards(filename: str) -> tuple[LoreCard, ...]:
+    path = PERSONALITIES_DIR / filename
+    if not path.exists():
+        raise RuntimeError(f"Lore cards file not found: {path}")
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    return tuple(
+        LoreCard(
+            title=str(card["title"]),
+            triggers=tuple(str(t).strip().lower() for t in card.get("triggers", []) if str(t).strip()),
+            content=str(card["content"]).strip(),
+            speaker_only=bool(card.get("speaker_only", False)),
+        )
+        for card in data.get("cards", [])
+        if card.get("title") and card.get("content")
     )
 
 
 def load_bot_config() -> dict:
     if not CONFIG_PATH.exists():
         return {}
-
     with CONFIG_PATH.open("rb") as config_file:
         return tomllib.load(config_file)
 
 
 def optional_config_int(config: dict, name: str) -> int | None:
     value = config.get(name)
-    if value is None or value == "":
+    if not value:
         return None
-
     return int(value)
 
 
@@ -252,7 +304,6 @@ def load_error_messages(error_config: dict) -> dict[str, str]:
         "provider": "The magic coughed up smoke. Try again in a bit.",
         "generic": "The magic sputtered out. Try again in a moment.",
     }
-
     configured_messages = error_config.get("messages", {})
     return defaults | configured_messages
 
