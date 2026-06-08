@@ -196,7 +196,13 @@ def _sanitize_triggers(
 def _select_evidence(proposal: dict, source: LoreSource | None) -> tuple[LoreEvidence | None, str | None]:
     if source is None or not source.items:
         return None, "missing_human_source"
-    if source.kind not in {"discord_message", "slash_command", "terminal", "channel_scan"}:
+    if source.kind not in {
+        "discord_message",
+        "slash_command",
+        "terminal",
+        "channel_scan",
+        "chaos_comment",
+    }:
         return None, "untrusted_source_kind"
 
     source_message_id = proposal.get("source_message_id")
@@ -245,6 +251,11 @@ def validate_proposal(
         return LoreDecision(False, source_error, normalized)
     if operation not in {"CREATE", "UPDATE"}:
         return LoreDecision(False, "invalid_operation", normalized, evidence)
+    if source is not None and source.kind == "chaos_comment":
+        if operation != "CREATE":
+            return LoreDecision(False, "chaos_update_not_allowed", normalized, evidence)
+        if normalized["speaker_only"]:
+            return LoreDecision(False, "chaos_speaker_profile_not_allowed", normalized, evidence)
     if not title or len(title) > _MAX_TITLE_LENGTH or "\n" in title or _CONTROL_RE.search(title):
         return LoreDecision(False, "invalid_title", normalized, evidence)
     if not content or len(content) > _MAX_CONTENT_LENGTH or _CONTROL_RE.search(content):
@@ -356,7 +367,11 @@ def _find_matching_card(cards, proposal: dict) -> tuple[int | None, str | None]:
     return scored[0][1], None
 
 
-def _source_can_update_existing(source: LoreSource | None, evidence: LoreEvidence | None, settings) -> bool:
+def _source_can_update_existing(
+    source: LoreSource | None,
+    evidence: LoreEvidence | None,
+    settings,
+) -> bool:
     if source is not None and source.kind == "terminal":
         return True
     trusted_ids = set(getattr(settings, "lore_trusted_update_user_ids", frozenset()))

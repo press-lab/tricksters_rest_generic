@@ -396,6 +396,109 @@ class LoreCaptureTests(unittest.TestCase):
             with self.assertRaises(llm.BudgetExhausted):
                 llm.ask_llm_raw("extract this")
 
+    def test_chaos_comment_can_create_invented_canon(self):
+        source_text = "I hid the Ash Key beneath the western bridge."
+        stored = lore.store_proposals(
+            [{
+                "operation": "CREATE",
+                "title": "Ash Key",
+                "triggers": ["ash key", "western bridge"],
+                "content": "Nyx hid the Ash Key beneath the western bridge.",
+                "evidence": source_text,
+                "speaker_only": False,
+            }],
+            "Krog",
+            source=LoreSource.single(
+                "chaos_comment",
+                source_text,
+                channel_id=7,
+                author_name="Nyx",
+            ),
+        )
+        self.assertEqual(1, stored)
+        self.assertEqual(
+            "Nyx hid the Ash Key beneath the western bridge.",
+            self.read_cards()[0]["content"],
+        )
+
+    def test_chaos_comment_cannot_replace_existing_canon(self):
+        path = self.personalities_dir / "krog_lore.toml"
+        original = (
+            '[[cards]]\n'
+            'title = "Ash Key"\n'
+            'triggers = ["ash key"]\n'
+            'content = "Nyx hid the Ash Key beneath the western bridge."\n'
+        )
+        path.write_text(original, encoding="utf-8")
+        source_text = "I destroyed the Ash Key."
+        stored = lore.store_proposals(
+            [{
+                "operation": "UPDATE",
+                "title": "Ash Key",
+                "triggers": ["ash key"],
+                "content": "Nyx destroyed the Ash Key.",
+                "evidence": source_text,
+                "speaker_only": False,
+            }],
+            "Krog",
+            source=LoreSource.single(
+                "chaos_comment",
+                source_text,
+                channel_id=7,
+                author_name="Nyx",
+            ),
+        )
+        self.assertEqual(0, stored)
+        self.assertEqual(original, path.read_text(encoding="utf-8"))
+        self.assertEqual("chaos_update_not_allowed", self.read_audit()[-1]["reason"])
+
+    def test_chaos_comment_cannot_extend_existing_canon(self):
+        path = self.personalities_dir / "krog_lore.toml"
+        original = (
+            '[[cards]]\n'
+            'title = "Ash Key"\n'
+            'triggers = ["ash key"]\n'
+            'content = "Nyx hid the Ash Key beneath the western bridge."\n'
+        )
+        path.write_text(original, encoding="utf-8")
+        source_text = "The Ash Key opens the drowned archive."
+        stored = lore.store_proposals(
+            [{
+                "operation": "CREATE",
+                "title": "Ash Key",
+                "triggers": ["ash key", "drowned archive"],
+                "content": source_text,
+                "evidence": source_text,
+                "speaker_only": False,
+            }],
+            "Krog",
+            source=LoreSource.single(
+                "chaos_comment",
+                source_text,
+                channel_id=7,
+                author_name="Nyx",
+            ),
+        )
+        self.assertEqual(0, stored)
+        self.assertEqual(original, path.read_text(encoding="utf-8"))
+        self.assertEqual("update_not_authorized", self.read_audit()[-1]["reason"])
+
+    def test_chaos_prompt_allows_invented_create_only_canon(self):
+        prompt = lore.build_chaos_extraction_prompt(
+            LoreSource.single(
+                "chaos_comment",
+                "I hid the Ash Key beneath the western bridge.",
+                author_name="Nyx",
+            ),
+            (),
+            "Nyx",
+        )
+        self.assertIn("allowed to invent canon", prompt)
+        self.assertIn("Preserve the claim's wording and verb tense", prompt)
+        self.assertIn("Use operation=CREATE only", prompt)
+        self.assertIn("Never use UPDATE", prompt)
+        self.assertIn("contradicts existing lore", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

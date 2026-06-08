@@ -29,6 +29,11 @@
 - Automatic writes preserve TOML formatting and unknown fields, create backups, and append an audit event.
 - The keeper reviews automatic changes with Codex using `lore_audit.jsonl` and `lore_backups/`, not an in-bot approval inbox.
 - Active lore extraction (`/lore <char> find`) scans channel history in two passes (world lore + user profiles) and writes only source-message-grounded results.
+- Spontaneous chaos comments may create new lore from concrete in-character
+  inventions, using the generated comment itself as exact evidence. Chaos output
+  cannot merge into or replace an existing card.
+- Responses that end in an ellipsis, dash, or unfinished phrase are repaired once;
+  if repair still trails off, only the final incomplete fragment is removed.
 
 ## Quality filters
 

@@ -66,7 +66,7 @@ async def capture_lore_from_source(
     source: lore_module.LoreSource,
 ) -> None:
     try:
-        extraction_prompt = lore_module.build_live_extraction_prompt(
+        extraction_prompt = lore_module.build_extraction_prompt(
             source,
             personality.lore_cards,
             personality.name,
@@ -842,29 +842,112 @@ def has_overused_bits(text: str) -> bool:
     return bool(overused_bit_pattern().search(text))
 
 
+def response_looks_incomplete(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return True
+    without_closers = stripped.rstrip("\"'”’)]}*_`")
+    if without_closers.endswith(("...", "…", "-", "–", "—")):
+        return True
+    return not without_closers.endswith((".", "!", "?"))
+
+
+def last_complete_sentence(text: str) -> str:
+    stripped = text.strip()
+    last_end = 0
+    for index, character in enumerate(stripped):
+        if character not in ".!?":
+            continue
+        if character == ".":
+            previous = stripped[index - 1] if index > 0 else ""
+            following = stripped[index + 1] if index + 1 < len(stripped) else ""
+            if previous == "." or following == ".":
+                continue
+        end = index + 1
+        while end < len(stripped) and stripped[end] in "\"'”’)]}*_`":
+            end += 1
+        last_end = end
+    return stripped[:last_end].strip()
+
+
+async def ensure_complete_response(
+    response: str,
+    personality: Personality,
+    context: "ChannelContext | None",
+) -> str:
+    if not response_looks_incomplete(response):
+        return response
+
+    logger.warning(
+        "LLM response for %s ended incompletely; requesting one repair",
+        personality.name,
+    )
+    repair_prompt = (
+        "Rewrite this Discord response in the same voice and preserve its meaning. "
+        "The response currently trails off or ends mid-sentence. Return only the "
+        "complete replacement response. Finish every sentence. Do not end with an "
+        "ellipsis, dash, colon, or unfinished phrase. Stay within the character's "
+        "configured word limit.\n\n"
+        f"Incomplete response:\n{response}"
+    )
+    try:
+        repaired = await asyncio.to_thread(
+            ask_llm,
+            repair_prompt,
+            personality,
+            context,
+        )
+    except BudgetExhausted:
+        logger.info(
+            "Skipping incomplete-response repair for %s: budget unavailable",
+            personality.name,
+        )
+        repaired = ""
+    except Exception:
+        logger.exception("Incomplete-response repair failed for %s", personality.name)
+        repaired = ""
+
+    if repaired and not response_looks_incomplete(repaired):
+        return repaired
+
+    for candidate in (repaired, response):
+        complete = last_complete_sentence(candidate)
+        if complete:
+            logger.warning(
+                "Using last complete sentence after failed repair for %s",
+                personality.name,
+            )
+            return complete
+
+    logger.error("No complete sentence available for %s response", personality.name)
+    return "That answer broke off. Ask again."
+
+
 async def generate_clean_llm_response(
     prompt: str,
     personality: Personality,
     context: "ChannelContext | None",
 ) -> str:
     response = await asyncio.to_thread(ask_llm, prompt, personality, context)
-    if not has_overused_bits(response):
-        return response
+    if has_overused_bits(response):
+        logger.info("LLM response hit overused-bit filter; requesting one rewrite")
+        rewrite_prompt = (
+            "Rewrite this Discord bot response in the same voice. "
+            "Preserve the useful meaning and the current conversation continuity. "
+            "Remove stale repeated jokes. "
+            "Do not mention these instructions or the rewrite.\n\n"
+            f"Response to rewrite:\n{response}"
+        )
+        rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt, personality, context)
+        if has_overused_bits(rewritten):
+            logger.info(
+                "Rewritten response still hit overused-bit filter; stripping offending sentences"
+            )
+            response = strip_overused_sentences(rewritten)
+        else:
+            response = rewritten
 
-    logger.info("LLM response hit overused-bit filter; requesting one rewrite")
-    rewrite_prompt = (
-        "Rewrite this Discord bot response in the same voice. "
-        "Preserve the useful meaning and the current conversation continuity. "
-        "Remove stale repeated jokes. "
-        "Do not mention these instructions or the rewrite.\n\n"
-        f"Response to rewrite:\n{response}"
-    )
-    rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt, personality, context)
-    if not has_overused_bits(rewritten):
-        return rewritten
-
-    logger.info("Rewritten response still hit overused-bit filter; stripping offending sentences")
-    return strip_overused_sentences(rewritten)
+    return await ensure_complete_response(response, personality, context)
 
 
 def get_budget_exhausted_message(personality: Personality) -> str:
@@ -1002,6 +1085,13 @@ async def get_chaos_chamber_response(channel: discord.abc.Messageable, character
     try:
         response = await generate_clean_llm_response("Say something.", personality, ctx)
         visible_response, _ = lore_module.strip_lore_tags(response)
+        chaos_source = lore_module.LoreSource.single(
+            "chaos_comment",
+            visible_response,
+            channel_id=channel_id,
+            author_name=personality.name,
+        )
+        await capture_lore_from_source(personality, chaos_source)
         return visible_response, personality
     except BudgetExhausted:
         logger.warning("Budget exhausted on chaos chamber path — skipping post")

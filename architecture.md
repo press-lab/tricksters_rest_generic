@@ -52,6 +52,9 @@ Character responses and lore extraction are separate LLM calls. The character pr
 9. Before each write, the old lore file is backed up under `lore_backups/`.
 10. Each accepted, unchanged, or rejected proposal is appended to `lore_audit.jsonl` with source metadata.
 11. The personality's in-memory lore is reloaded immediately, so no bot restart is required.
+12. Spontaneous chaos comments run through a separate continuity extractor. Concrete
+    character inventions may create new canon, but chaos output cannot merge into or
+    replace an established card.
 
 ## Lore find
 
