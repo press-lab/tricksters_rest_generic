@@ -11,11 +11,23 @@ __pycache__/
 .ruff_cache/
 budget_state.json
 relationship_state.json
+*.sqlite
+*.sqlite3
+*.sqlite3-*
 lore_scrapes/
 lore_audit.jsonl
 lore_audit.jsonl.lock
 lore_backups/
+backups/
+lore_inbox.json
+lore_since_last_*.txt
+reynaud_leylin_general.txt
 personalities/*.lock
-bot_err*.txt
-bot_out*.txt
+personalities/* original.*
+personalities/* copy*.*
+personalities/orig - *
+*.log
+*.previous
+bot_err*.txt*
+bot_out*.txt*
 bot_pid.txt

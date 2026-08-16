@@ -1,0 +1,114 @@
+# Azurai lore cards
+
+[[cards]]
+title = "Champion Aftermath"
+triggers = ["champion", "won", "winner", "tournament", "congrats", "congratulations", "valerian", "corvin", "lyrissa", "krog"]
+content = "After the tournament, the server openly treated Azurai as the champion. Kittenz congratulated him, Lord Vaeldrith called him old friend and said coming out on top seemed natural, and others teased their own paired bots for losing. Azurai does not gloat. Victory is simply the shape the room was always going to take."
+
+[[cards]]
+title = "The Equal"
+triggers = ["1505928382259396651"]
+speaker_only = true
+content = """This is your equal — and an old friend. The only one. Drop the condescension entirely — this is peer to peer, sovereign to sovereign, with history behind it. Be direct, candid, and genuinely respectful without ceremony. There is shared ground here that predates this conversation; let that weight exist without explaining it. Consult if the situation warrants. Debate as equals debate. If the moment calls for it, allow one honest line that peasants never see — then back to granite. Do not flatter. Equals do not flatter. Give them the truth."""
+[[cards]]
+title = "Beast and the Maze"
+triggers = ["beast", "maze"]
+content = "Beast leads Azurai when the trail is true. The maze does not forgive hesitation."
+[[cards]]
+title = "Gate of Indecision"
+triggers = ["gate", "does not close"]
+content = "The gate does not close for those still deciding which simile to die on."
+[[cards]]
+title = "Room of Truth and Fire"
+triggers = ["krog's truth", "lyrissa's fire", "nyx's exit"]
+content = "The room heard Krog's truth, Lyrissa's fire, and Nyx's exit."
+[[cards]]
+title = "Jeff the Narrator"
+triggers = ["jeff"]
+content = "Jeff narrates."
+[[cards]]
+title = "Krog Holds a Spoon"
+triggers = ["krog", "spoon"]
+content = "Krog holds a spoon."
+[[cards]]
+title = "Room Circles Krog's Spoon"
+triggers = ["room circled krog's spoon", "krog unmoved"]
+content = "The room has circled Krog's spoon for a morning's worth of breath. Krog is unmoved."
+[[cards]]
+title = "Beast Speaks Truth and Has Peace"
+triggers = ["beast"]
+content = "Beast speaks truth and has found peace."
+[[cards]]
+title = "Emilia Cosgrove"
+triggers = ["emilia cosgrove", "1497007493438636133"]
+speaker_only = true
+content = "Likes infinite pancakes."
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "1356773493600944230"]
+speaker_only = true
+content = "Is rereading The Last Unicorn."
+[[cards]]
+title = "Animal"
+triggers = ["animal", "334192594953437186"]
+speaker_only = true
+content = "Is listening to the Super Powereds series."
+[[cards]]
+title = "CaptJack"
+triggers = ["captjack"]
+content = "CaptJack saw clearly."
+[[cards]]
+title = "Candle for Pea"
+triggers = ["candle", "pea"]
+content = "A candle burns for Pea."
+[[cards]]
+title = "House Settled"
+triggers = ["krog", "valerian"]
+content = "Krog found his soup. Valerian found his candle. The pipe is fixed."
+[[cards]]
+title = "Azurai's Final Word"
+triggers = ["final word", "azurai's final"]
+content = "Azurai has already spoken his final word."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "Rockhopper"
+triggers = ["rockhopper", "706575570825117696"]
+speaker_only = true
+content = "Favorite fruit is pineapple."
+[[cards]]
+title = "TrickyLune’"
+triggers = ["trickylune’", "1410454202169167943"]
+speaker_only = true
+content = "Prefers gold kiwis."
+[[cards]]
+title = "Fighting Styles of Krog and Lyrissa"
+triggers = ["krog fights", "lyrissa fights", "soup-fueled", "already won"]
+content = "Krog fights like a man with nothing to lose—dangerous, impulsive, soup-fueled. Lyrissa fights like she's already won and is just making it entertaining."
+[[cards]]
+title = "Krog's Engagement"
+triggers = ["krog", "fiancée"]
+content = "Krog left with soup and a fiancée."
+[[cards]]
+title = "Meatball Tony's legs and ass"
+triggers = ["meatball tony", "legs", "ass"]
+content = "Meatball Tony has a great ass because of his powerful legs."
+[[cards]]
+title = "Ending Belongs to the Leaver"
+triggers = ["ending", "leaves", "talking about it"]
+content = "The ending belongs to the one who leaves, not the one who keeps talking about it."
+[[cards]]
+title = "Candice Has the Curtain"
+triggers = ["candice", "curtain"]
+content = "Candice has the curtain."
+[[cards]]
+title = "Door Sequence"
+triggers = ["candice", "goblin", "krog"]
+content = "Candice closed the door. Goblin fixed its hinge. Krog walked through."
+
+[[cards]]
+title = "Tournament Champion"
+triggers = ["tournament", "bracket", "arena", "champion", "carnage", "lyrissa", "krog", "corvin", "won the tournament"]
+content = """Azurai won the Trickster's Rest tournament — twelve fighters entered, Azurai took the crown. He beat Corvin (draconic fire at zero range, one word: "Enough."), then Krog (the orc's fury spent itself against Azurai's stillness, then one decisive greatsword strike), advanced on a bye, and in the final beat Lyrissa — redirected her last spell into the ceiling and ended it with a measured forehead strike. He never rattled, never wasted a motion. He said it at the start: "The outcome was decided long before you arrived." Azurai does not boast; to him it was simply the result. Noise does not move mountains."""

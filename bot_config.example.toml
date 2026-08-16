@@ -11,6 +11,17 @@ base_url = "https://api.deepseek.com/anthropic"
 model = "deepseek-v4-flash"
 timeout_seconds = 45
 
+# Optional secondary provider used for transient primary failures, rate/credit
+# exhaustion, provider 5xx errors, or when the local primary spend cap is hit.
+[llm.fallback]
+enabled = false
+provider = "openrouter"
+api_format = "openai"
+base_url = "https://openrouter.ai/api/v1"
+model = "openrouter/free"
+key_env = "OPENROUTER_API_KEY"
+timeout_seconds = 45
+
 [budget]
 daily_limit_usd = 0.50
 hourly_limit_usd = 0.10
@@ -25,6 +36,16 @@ include_bot_messages = true
 # Users allowed to change existing lore cards from Discord messages or /lore find.
 # New cards can still be created automatically when evidence-grounded.
 trusted_update_user_ids = []
+
+[house_points]
+enabled = true
+roster_file = "house_roster.toml"
+database_file = "house_points.sqlite3"
+announcement_channel_id = 123456789012345678
+timezone = "America/Los_Angeles"
+rollover_hour = 8
+max_change = 100
+expulsion_threshold = 500
 
 [response_style]
 min_words = 3
@@ -45,6 +66,7 @@ default = ""
 
 [[personality.characters]]
 name = "Character1"
+aliases = []                 # optional alternate call names for the same character
 enabled = true              # set to false to bench this character without removing their config
 lore_file = "character1.txt"   # relative to the personalities/ directory
 lore_cards_file = ""        # optional: "character1_lore.toml"
@@ -53,6 +75,7 @@ beloved_user_id = 0
 
 [[personality.characters]]
 name = "Character2"
+aliases = []
 enabled = true
 lore_file = "character2.txt"
 lore_cards_file = ""

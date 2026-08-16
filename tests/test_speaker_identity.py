@@ -27,8 +27,9 @@ class FakeMessage:
 
 
 class FakeChannel:
-    def __init__(self, messages):
+    def __init__(self, messages, channel_id=None):
         self.messages = messages
+        self.id = channel_id
 
     async def history(self, limit):
         for message in self.messages[:limit]:
@@ -126,6 +127,42 @@ class SpeakerLoreTests(unittest.TestCase):
 
 
 class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_house_roster_resolves_identity_before_persona_context_is_built(self):
+        personality = Personality(
+            name="Snape",
+            system_prompt="You are Snape.",
+            exhausted_messages=(),
+            lore_cards=(),
+            lore_cards_file=None,
+            response_style=ResponseStyle(min_words=3, max_words=80),
+            hidden=False,
+            trigger_users=frozenset(),
+            ignore_chance=0,
+        )
+        canonical_member = SimpleNamespace(
+            discord_user_id=42,
+            name="Canonical Ravenclaw",
+            house="Ravenclaw",
+        )
+        tracker = SimpleNamespace(
+            member=lambda user_id: canonical_member if user_id == 42 else None
+        )
+        channel = FakeChannel([], channel_id=123)
+
+        with patch("bot.house_point_tracker", tracker):
+            context = await get_channel_context(
+                channel,
+                personality,
+                current_message_id=2,
+                current_author=FakeUser(42, "Untrusted Display Name"),
+                prompt="Which house am I in?",
+            )
+
+        self.assertEqual("Canonical Ravenclaw", context.verified_speaker)
+        self.assertIn("Canonical Ravenclaw (Discord user ID: 42)", context.static)
+        self.assertNotIn("Untrusted Display Name", context.static)
+        self.assertIn("verified identity Canonical Ravenclaw", context.static)
+
     async def test_history_name_cannot_override_current_author_id(self):
         aederia_card = LoreCard(
             title="Aederia",
@@ -147,7 +184,8 @@ class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
         aederia = FakeUser(AEDERIA_ID, "Aederia")
         chaos = FakeUser(999, "Chaos Cosgrove")
         channel = FakeChannel(
-            [FakeMessage(1, aederia, "Kira, Chaos says you hate him.")]
+            [FakeMessage(1, aederia, "Kira, Chaos says you hate him.")],
+            channel_id=1522105737071825036,
         )
 
         context = await get_channel_context(
@@ -162,6 +200,10 @@ class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
             context.static.startswith("AUTHORITATIVE CURRENT-TURN IDENTITY")
         )
         self.assertIn("Chaos Cosgrove", context.static)
+        self.assertIn(
+            "The current Discord channel ID is 1522105737071825036",
+            context.static,
+        )
         self.assertNotIn("ACTIVE SPEAKER", context.static)
         self.assertNotIn("You are talking to Aederia", context.static)
 

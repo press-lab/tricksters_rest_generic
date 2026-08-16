@@ -10,8 +10,8 @@ import os
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 CHANNELS = [
+    1513315475403178105,
     1512162994765824073,
-    1512294453921058846,
 ]
 LIMIT = 2000
 OUT_DIR = Path(__file__).resolve().parent / "lore_scrapes"

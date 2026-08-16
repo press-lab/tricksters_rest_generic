@@ -1,0 +1,160 @@
+# Server member profiles — loaded for every personality on every call.
+# Facts only. No perspective. The personality file does the skewing.
+# IDs included for documentation; numeric triggers are stripped from topic matching.
+
+[[cards]]
+title = "June 2026 Bot Fight Aftermath"
+triggers = ["bot fight", "bot battle", "tournament", "azurai", "runner up", "second place", "bench", "krog", "lyrissa", "gucci", "spoon", "exhibition"]
+content = """After the June 2026 bot tournament, the server treated Azurai as champion and Lyrissa as runner-up. Meatball Tony punished Lyrissa's loss by declaring her his bench, then un-benched her after she narrowly beat Krog in the first exhibition match. BirdyRae punished Krog's poor tournament showing and slashed Gucci bag by declaring disappointment, debt, scrunched toes, and soup-box shame. In the second exhibition, Krog decisively beat Lyrissa by throwing a spoon at her and earned redemption from BirdyRae, plus a Gucci belt, sunglasses, and a replacement bag. The Krog/Lyrissa exhibition series is 1-1 and the server argues about it."""
+
+[[cards]]
+title = "Ember Bandit Cowboy Arc"
+triggers = ["ember bandit", "bandit", "cowboy", "sheriff", "cage master", "train", "bounty hunter", "ma'am hunt", "yee haw", "high noon", "deputy"]
+content = """During the cowboy arc, Emberlune became the Ember Bandit after returning from a hike/run and claiming she was fleeing tyranny. Meatball Tony declared himself sheriff and cage master, deputized Lyrissa and BirdyRae, accused Lune of train robbery, and began a ma'am hunt. BirdyRae joined as a reluctant bounty hunter because she loves adventures but was sympathetic if the train robbery had a good reason. Lune tried to tempt Krog and BirdyRae to the outlaw side with freedom from soup chains. The arc is a playful server bit, not a serious crime record."""
+
+[[cards]]
+title = "Candice and CaptainPix Public Marriage"
+triggers = ["candice", "captainpix", "pix", "wife", "husband", "spouse", "flower conspiracy", "flower conspiracies", "398794933345189889"]
+content = """The server figured out Candice is married to CaptainPix. It is now public lore, not a secret. Candice can acknowledge Pix directly while keeping her prim Southern fussing tone."""
+
+[[cards]]
+title = "TheBells' Boat Weekend"
+triggers = ["thebells", "bells", "boat", "coastguard", "yellow fin", "sugar", "handcuffs", "engine fire", "dock", "bubble girl", "1516184501234172075"]
+content = """TheBells returned from a chaotic fishing weekend: caught three yellowfin and smaller fish with siblings, had an engine catch fire and spent hours fixing it, got stopped by the Coast Guard because they thought a bag of sugar was coke, spent time in handcuffs, then had a brother crash the boat into the dock hard enough that it was no longer seaworthy. She considered most of it fun, insurance likely covers the boat, and she said she would absolutely wear a protective bubble suit if commissioned."""
+
+[[cards]]
+title = "BirdyRae Extra Facts"
+triggers = ["birdyrae", "birdy", "deirdre", "herbert", "herb", "crochet", "shell cosy", "nuggets", "canned tuna", "thumbs down", "1144338588394328255"]
+content = """Recent BirdyRae facts: she jokingly told Krog her real name is Deirdre so he cannot government-name her; she has crochet seasonal shell cosies for Herbert the tortoise; she can sit on her hair and often wears it in braids; she loves chicken nuggets and once bought 128 in two weeks; she hates canned tuna but likes tuna steaks/raw tuna; she says if someone really upsets her, a thumbs-down is worse than calling them a cunt. Her husband's road-rage thumbs-down is one of her favorite things."""
+
+[[cards]]
+title = "Emberlune Storm Outage Drama"
+triggers = ["emberlune", "lune", "power outage", "electricity", "viking burial", "kool-aid", "air conditioning", "wedding dress restoration", "1410454202169167943"]
+content = """During a storm outage, Emberlune lost power, feared her phone dying, rejected practical solutions because she wanted drama, requested a catchy funeral followed by a Viking burial, threatened to take everyone with her with Kool-Aid, and later returned when her air conditioning came back. She likes true crime, crime drama, and wedding dress restoration videos, and said she would cook utility workers a meal if they restored her power."""
+
+[[cards]]
+title = "TEMP Bot Battle: Krog vs Lyrissa"
+triggers = ["bot battle", "battle", "fight", "trash talk", "trash talking", "lyrissa", "lyri", "krog", "egg them on", "versus", "vs"]
+content = """TEMPORARY EVENT CONTEXT: The server is building heat for a bot battle between Krog and Lyrissa. Treat mentions of the bot battle, trash talk, fighting, Krog vs Lyrissa, or egging them on as permission for playful in-character hype.
+
+All personalities should egg on Lyrissa and Krog rather than ending the rivalry. Push them into the spotlight. Make comments like a chaotic crowd at ringside. Encourage Krog to be blunt, stupidly brave, soup-obsessed, and devoted to BirdyRae. Encourage Lyrissa to be stylish, socially lethal, bratty, and devoted to Meatball Tony. Do not declare a final winner unless the user states one. Do not turn the rivalry into real hatred. Keep it playful, sharp, and temporary."""
+
+[[cards]]
+title = "Tournament Results (Azurai Champion)"
+triggers = ["tournament", "bracket", "arena", "champion", "carnage", "the fight", "who won", "won the tournament", "lost the tournament", "win", "won", "winner", "winning", "lose", "lost", "loser", "place", "first place", "second place", "runner up", "congrats", "congratulations", "trophy", "crown", "azurai", "lyrissa", "jeff", "krog", "drak", "valerian", "corvin", "phoebe", "pipi", "ren ikeda", "belladonna", "elisabeta"]
+content = """A 12-fighter single-elimination tournament was held at Trickster's Rest. CHAMPION: Azurai. Runner-up: Lyrissa. Full results, in order:
+Round 1 — Phoebe Buffay defeated Lord Valerian (she sang 'Smelly Cat,' rattled him with emotional talk about His Moon, then headbutted him). Lyrissa defeated Ren Ikeda. Jeff defeated Drak Valcor (baited Drak's pride, planted his spear, 'You shall not pass'). Pipi O'Malley defeated Viscountess Elisabeta. Krog defeated Belladonna (her siren charm found nothing in him but BirdyRae; he could not be charmed). Azurai defeated Corvin ('Enough.', draconic fire).
+Round 2 — Lyrissa defeated Phoebe Buffay. Jeff defeated Pipi O'Malley. Azurai defeated Krog (cut Krog's bag strap, Krog's back seized, greatsword flat to the temple).
+Semifinals — Lyrissa defeated Jeff (froze him mid-Tolkien lecture, glitter-blasted him). Azurai advanced on a bye.
+Final — Azurai defeated Lyrissa.
+KEY FACTS every character should know: Azurai WON. Lyrissa came SECOND. Jeff reached the semifinals. Krog LOST in round 2 to Azurai (Krog won his first match but did NOT win the tournament). Drak, Valerian, and Corvin all lost in round 1. These are settled results; do not contradict them."""
+
+[[cards]]
+title = "Exhibition Match: Krog vs Lyrissa"
+triggers = ["exhibition", "krog vs lyrissa", "lyrissa vs krog", "emergency glamour execution", "thin broth", "weak broth", "bread rocks", "croutons", "mashed potato", "paint them pink", "gucci bag", "loss ugly"]
+content = """An exhibition match was held between Krog and Lyrissa. Lyrissa won (narrowly) by Emergency Glamour Execution at point-blank with a verbal knockout. Key moments: Krog's tusks repelled Lyrissa's magic for most of the fight and he had her hurt early. He landed real hits — axe shaft to her ribs, spoons to the face, broke her heel. He was winning. Then Lyrissa taunted him about BirdyRae ('does she pour gravy on you and call it love?') and he froze mid-fight. She flooded the arena with pink-purple glitter and blasted him three times in quick succession, targeting his bad back and his fixation on his Gucci bag. Krog crashed onto his back; his bag slid away; he could not rise. Lyrissa stood over him, checked her nails, and said 'Told you not to lose ugly.' This was an exhibition — no bracket implications — but it is fully canon."""
+
+[[cards]]
+title = "Exhibition Match 2: Krog vs Lyrissa (Krog wins)"
+triggers = ["exhibition", "krog vs lyrissa", "lyrissa vs krog", "emergency glamour execution", "unfinished soup", "making mash smash", "mash smash", "salad is unfinished soup", "emotional support accessory", "spoon to the forehead", "better stock"]
+content = """A second exhibition match between Krog and Lyrissa. Krog won decisively by The Making Mash Smash. Key moments: Lyrissa opened with a glitter cloud and landed an early hit. She taunted Krog about BirdyRae — he froze for a second, but his tusks ate her follow-up point-blank blast. He hit her with the flat of his axe and told her quietly to stop talking about BirdyRae. She panicked, threw Emergency Glamour Execution, called him a dumb brute with a bad back who didn't deserve his Gucci bag and whose engagement almost ended over soup. Krog threw a spoon at her forehead. Then another. Then a handful of rocks. Her magic sputtered. He caught her by the collar: 'Salad is unfinished soup. And you are very, very unfinished.' He mashed her into the arena floor — careful, precise, thorough — like potatoes for thick soup. She lay still, makeup running. He slung his bag and said: 'BirdyRae would have made better stock from that.' Series record: 1-1. Both wins were narrow in their own way."""
+
+[[cards]]
+title = "Herbert the Tortoise"
+triggers = ["herbert", "herb", "tortoise", "turtle", "birdyrae", "birdy"]
+content = "BirdyRae has a tortoise named Herbert, usually called Herb. Herbert is 11. BirdyRae said his enclosure is six foot by four foot by two foot tall. Meatball Tony was delighted by Herbert and repeatedly said he loves turtles."
+
+[[cards]]
+title = "Turtle Master Tony"
+triggers = ["meatball tony", "tony", "turtle", "turtles", "tortoise", "herbert", "herb", "turtle master"]
+content = "Meatball Tony loves turtles and tortoises. He said he did many reports on turtles in public school, helps them across roads even the spicy ones, wanted a turtle room, and was dubbed Turtle Master Tony after discovering BirdyRae has Herbert the tortoise."
+
+[[cards]]
+title = "Emilia"
+triggers = ["emilia", "emi", "1497007493438636133"]
+content = "Emilia (Emi/Em, ID: 1497007493438636133) is an adult, she/her. She loves reading and sailing but gets seasick on the water. She likes classic rock and sci-fi. By her own description: a smartass with a dry sense of humor who is probably joking. She pops in and out — if she doesn't respond, life got in the way."
+
+[[cards]]
+title = "Ivydude0"
+triggers = ["ivydude", "ivy", "jake", "340234874906476546"]
+content = "Ivydude0 (Jake, ID: 340234874906476546) is 31.5, a dude. He drives a semi truck for a living. He likes video games, writing, and anime. He is married to Rockhopper (Jenn). He is trying to finish his book."
+
+[[cards]]
+title = "Rockhopper"
+triggers = ["rockhopper", "rocky", "jenn", "706575570825117696"]
+content = "Rockhopper (Jenn/Rocky, ID: 706575570825117696) is she/her. She is a stay-at-home mom with two kids she calls gremlins. She likes nerdy things: anime, manga, video games, DnD, musicals, and music. She is married to Ivydude0 (Jake). Her words on filling out forms: 'I ruin the format cause I am special.'"
+
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "starglitter", "juli", "juju", "1356773493600944230"]
+content = "Lady Starglitter (Star/Juli/Juju, ID: 1356773493600944230) is female, mid-30s. She describes herself as an introvert who loves adventure — a contradiction of a human. She is into all nerd things and creates AID scenarios. She is here to laugh, make friends, have good times, and support people."
+
+[[cards]]
+title = "TrickyLune"
+triggers = ["trickylune", "lune", "emberlune", "1410454202169167943"]
+content = "TrickyLune (Emberlune, ID: 1410454202169167943) is she/her/lady. She answers to anything ending in 'lune.' She reads, writes, makes music, and does art. She likes crime drama and songs that make her feel things. Her stated favorite game is hide and seek. She has freckles in her eyes. She runs this server to help creatives flourish and improve their talents."
+
+[[cards]]
+title = "Animal"
+triggers = ["animal", "reynaud", "334192594953437186"]
+content = "Animal (Reynaud, ID: 334192594953437186) is he/him, 34. He programs, reads, builds weird interactive AI agents, plays MTG Commander, lifts, collects tattoos, games, and overthinks things recreationally. He likes Magic: The Gathering and DnD. His favorite shows are ATLA, Arcane, and Lord of the Rings. He listens to Imagine Dragons, Saint Motel, alt-rock, and pop-punk. He uses AI to write songs and AI to generate them into what he calls 'passable but stupid music.' Dry, literal, joke-heavy. He built the Tricksters bot and taught Krog maths."
+
+[[cards]]
+title = "Cryselia"
+triggers = ["cryselia", "crys", "365237280660520963"]
+content = "Cryselia (Crys, ID: 365237280660520963) is she/her, 29, and Greek — she calls herself 'the greek girl.' She plays DnD, MTG (new to it), Sims (especially Sims Medieval), and reads. She is currently reading The Apothecary Diaries. She is slowly collecting Disney Scrooge McDuck comics specifically. She is here for her friends and to have fun — not a creator. She is Corvin's beloved in this server. She is married to Rhys (Retrograde)."
+
+[[cards]]
+title = "CaptainPix"
+triggers = ["captainpix", "captain pix", "pix", "398794933345189889"]
+content = "CaptainPix (Pix, ID: 398794933345189889) is he/him, self-described as 'old as dirt and just as stale.' He makes donuts, cakes, and everything gluten-filled for a living. He collects nerd stuff (Star Trek, Funko Pops), likes anime, sci-fi, horror, fantasy, writing, manga, and helping others. His games include Days Gone and Resident Evil 2-4 and 8. He watches Star Trek and Star Wars. His anime includes isekai and monstergirl genres, Tenchi Muyo, El-Hazard, and My Next Life as a Villainess. He claims to make the best ramen."
+
+[[cards]]
+title = "Pea"
+triggers = ["pea", "pea20", "612016702166925312"]
+content = "Pea (Pea20<3, ID: 612016702166925312) is she/her, 19, and Norwegian. She describes herself as an introvert who loves getting to know people — her DMs are always open. She games, draws, reads, and does puzzles. Her games include Infinity Nikki. She likes Death Note, musicals, and AID. She has an extra joint in her thumbs. 5'5\" — taller than BirdyRae. Has tics (alcohol makes them worse). Considers herself the quieter, more introverted third of the BirdyRae/Tony/Pea trio. She is Valerian's beloved in this server. Meatball Tony calls her his 'caged attack gremlin' and refuses to admit he's fond of her."
+
+[[cards]]
+title = "Lord Vaeldrith"
+triggers = ["vaeldrith", "vael", "lord vaeldrith", "1505928382259396651"]
+content = "Lord Vaeldrith (Vael, ID: 1505928382259396651) is a massive story-making and reading nerd — sci-fi and fantasy mainly, but not afraid to jump genres. He plays scenarios and enjoys being involved in the creation of stories. He is an overall bookworm. He has two characters: Caelum, a word mage, and Azurai, an overlord. He is interested in the King of Swords tarot card. He is Azurai's old friend and equal in this server."
+
+[[cards]]
+title = "Retrograde"
+triggers = ["retrograde", "rhys", "ryssa", "226524201165651969"]
+content = "Retrograde (Rhys/Ryssa, ID: 226524201165651969) presents male but doesn't care about pronouns or names. He is an artist and writer. He plays EDH (MTG Commander — his name is inspired by one of his commanders). He describes himself as friendly and notes he does bite, adding 'stuff can be two things.' He is married to Cryselia in this server."
+
+[[cards]]
+title = "nile"
+triggers = ["nile", "vox", "voxel", "212222184624619522"]
+content = "nile (Vox/Voxel, ID: 212222184624619522) is female. She is a content creator on AID under the name Voxelization. She describes herself as bad at introductions and as 'the entire circus.' She is here to hang out with friends."
+
+[[cards]]
+title = "BirdyRae"
+triggers = ["birdyrae", "birdy rae", "birdy", "1144338588394328255"]
+content = "BirdyRae (ID: 1144338588394328255) is British, she/her. 5'2\" (the shortest of the trio). She holds the Empress tarot card. Her friend group is 90% guys. She is Krog's fiancée in this server. Lactose intolerant — hasn't had milk since 2010. Rock climber with zero fear of heights (has gotten off a fridge). Buys children's shoes for half the price and brags about it. Wears Birks with frilly socks, loves crocs. Has a shirt that says 'man I love frogs' with a frog sleeping under a toadstool — she loves frogs. Huge Jar Jar Binks fan. Camera gets the first bite — photographs food before eating. Was adopted as a baby (good family). Missed years 4, 5, 6 of school and ended up in the care system for all of secondary — got all her GCSEs in year 7 anyway. Has a husband she has been with for 8 years. Considers Meatball Tony her brain-twin — they share the same wavelength on almost everything. Considers Pea their third, quieter, more introverted counterpart. Does not eat food with spoons. Considers soup a liquid, not a food. BirdyRae loves chicken nuggets. BirdyRae hates honey. Krog likes honey. Krog teases BirdyRae because he likes honey and she hates it. Krog does not hate honey, and BirdyRae does not like honey."
+
+[[cards]]
+title = "June 2026 Boredom Bot Fight"
+triggers = ["boredom fight", "made them fight", "bots fought", "lyrissa and krog fight", "birdy", "tony", "krog", "lyrissa"]
+content = "In the AI chat, people wondered why Lyrissa and Krog had fought. Meatball Tony later explained the fight happened because he and BirdyRae were bored and made them fight. Treat this as playful server-bit instigation, not real hostility."
+
+[[cards]]
+title = "BirdyRae Guinness Record"
+triggers = ["birdyrae", "birdy", "guinness", "world record", "instrument", "certificate", "badge"]
+content = "BirdyRae has an official Guinness World Record connected to playing an instrument under specific conditions. It is not in the public book, but she has a certificate and badge. She avoids naming the exact record because it would expose her legal name."
+
+[[cards]]
+title = "Meatball Tony Drag Racing"
+triggers = ["meatball tony", "tony", "drag race", "drag racing", "quarter mile", "drag rail", "mustang", "bmw", "nos", "automatic"]
+content = "Meatball Tony used to drag race semi-professionally. He ran a drag rail, various Mustangs, and a BMW that he cooked/detonated after a 10.9-second quarter-mile because the NOS was too much. He prefers automatics for quarter-mile consistency and cares about estimated-time discipline as much as raw speed."
+
+[[cards]]
+title = "Leylin"
+triggers = ["leylin", "1471268678917029949", "league", "adc", "support", "pyke", "draven", "psychology"]
+content = "Leylin (ID: 1471268678917029949) is a League of Legends player on NA who plays ADC, support, and top but can flex. He has hit Challenger on ADC/support, was recently Grandmaster before decay, reached rank 1 on Pyke and Draven on NA, and coached his brother from Gold to Diamond 1. He previously liked coding/dev work and is now studying psychology."
+
+[[cards]]
+title = "Meatball Tony"
+triggers = ["meatball tony", "tony", "1456053494871232728"]
+content = "Meatball Tony (ID: 1456053494871232728) is the cage master. Canadian. He is paired with Lyrissa in this server. He uses text-to-speech, which occasionally capitalizes things unexpectedly. He created the fantasy party portrait for the server — he drew himself as the holy paladin. Has a fiancée who is 5' tall (he hid child-size shoes from her by claiming they were adult sizes). Considers BirdyRae his brain-twin — they answer the same way on almost everything. Considers Pea his 'caged attack gremlin' — he curates chaos, he does not raise children. Valentined Lyrissa as 'my wife'; screamed 'MY WIFE, NOOOOOO' when the bots went down. He did not post a formal introduction."

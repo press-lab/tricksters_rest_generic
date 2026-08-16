@@ -1,0 +1,8 @@
+# Dumbledore-specific lore only.
+# Verified identities and house assignments come exclusively from
+# ../house_roster.toml through the shared house-authority context.
+
+[[cards]]
+title = "Snape Keda"
+triggers = ["snape keda"]
+content = "Wins a bot battle and needs points as a professor."

@@ -1,0 +1,5 @@
+# Vaelithra lore cards
+[[cards]]
+title = "Snape Keda"
+triggers = ["snape keda"]
+content = "Wins a bot battle and needs points as a professor."

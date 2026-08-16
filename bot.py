@@ -1,15 +1,25 @@
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, time as datetime_time, timezone
 import logging
 import random
 import re
+import shlex
 import time
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
-from config import settings, Personality
+from config import BASE_DIR, settings, Personality
 from deterministic import get_deterministic_response
+from house_points import (
+    HouseMember,
+    HousePointTracker,
+    format_history as format_point_history,
+    format_standings,
+    format_weekly_announcement,
+)
 import lore as lore_module
 from errors import get_user_error_message
 from llm import ask_llm, ask_llm_raw, BudgetExhausted
@@ -114,6 +124,35 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("discord_ask_bot")
+
+house_point_tracker: HousePointTracker | None = None
+if settings.house_points_enabled:
+    house_point_tracker = HousePointTracker(
+        BASE_DIR / settings.house_points_roster_file,
+        BASE_DIR / settings.house_points_database_file,
+        timezone_name=settings.house_points_timezone,
+        rollover_hour=settings.house_points_rollover_hour,
+        max_change=settings.house_points_max_change,
+        expulsion_threshold=settings.house_points_expulsion_threshold,
+    )
+
+HOUSE_AUTHORITY_PERSONALITIES = frozenset({"snape", "dumbledore", "draco"})
+
+
+def resolve_house_member(
+    personality: Personality,
+    user_id: int | None,
+) -> HouseMember | None:
+    """Resolve character-visible membership through the one shared roster tracker."""
+    if (
+        house_point_tracker is None
+        or personality.name.casefold() not in HOUSE_AUTHORITY_PERSONALITIES
+        or user_id is None
+    ):
+        return None
+    return house_point_tracker.member(user_id)
+
+
 CHAOS_ALLOWED_MENTIONS = discord.AllowedMentions(
     everyone=False,
     users=True,
@@ -149,15 +188,21 @@ class AskBot(discord.Client):
                 self.loop.create_task(chaos_chamber_loop(channel_config))
         else:
             logger.info("Chaos chamber disabled: no channels configured")
+        if house_point_tracker and settings.house_points_announcement_channel_id:
+            house_points_rollover_loop.start()
+        elif house_point_tracker:
+            logger.warning("House-point Friday announcement disabled: no channel configured")
         self.loop.create_task(terminal_command_loop())
 
 
-def _make_personality_cmd(p: Personality):
+def _make_personality_cmd(p: Personality, call_name: str | None = None):
+    command_name = (call_name or p.name).lower()
+
     async def handler(interaction: discord.Interaction, message: str) -> None:
         if not is_allowed_channel(interaction.channel_id):
             await interaction.response.send_message("Not enabled in this channel.", ephemeral=True)
             return
-        logger.info("/%s from %s: %s", p.name.lower(), interaction.user, message)
+        logger.info("/%s from %s: %s", command_name, interaction.user, message)
         await interaction.response.defer(thinking=True)
         response = await get_response(
             message,
@@ -177,23 +222,38 @@ def _make_personality_cmd(p: Personality):
             await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
         record_bot_response(interaction.channel_id)
 
-    handler.__name__ = p.name.lower()
+    handler.__name__ = command_name
     return app_commands.Command(
-        name=p.name.lower(),
+        name=command_name,
         description=f"Talk to {p.name}.",
         callback=handler,
     )
+
+
+def _configured_call_names(p: Personality) -> tuple[str, ...]:
+    """Return the canonical name and unique configured aliases in stable order."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in (p.name, *sorted(p.aliases, key=str.casefold)):
+        normalized = name.casefold()
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        names.append(name)
+    return tuple(names)
 
 
 def _register_personality_commands(tree: app_commands.CommandTree) -> None:
     for p in settings.personalities:
         if p.hidden:
             continue
-        try:
-            tree.add_command(_make_personality_cmd(p))
-            logger.info("Registered /%s slash command", p.name.lower())
-        except Exception:
-            logger.exception("Failed to register /%s command", p.name.lower())
+        for call_name in _configured_call_names(p):
+            command_name = call_name.lower()
+            try:
+                tree.add_command(_make_personality_cmd(p, call_name))
+                logger.info("Registered /%s slash command for %s", command_name, p.name)
+            except Exception:
+                logger.exception("Failed to register /%s command for %s", command_name, p.name)
 
 
 bot = AskBot()
@@ -202,6 +262,25 @@ bot = AskBot()
 @bot.event
 async def on_ready() -> None:
     logger.info("Logged in as %s (%s)", bot.user, bot.user.id if bot.user else "unknown")
+    guild = bot.get_guild(settings.discord_guild_id)
+    if guild is None:
+        logger.warning(
+            "Could not restore the Tricksters nickname: guild %s is not cached",
+            settings.discord_guild_id,
+        )
+    elif guild.me is not None and guild.me.display_name != "Tricksters":
+        try:
+            await guild.me.edit(
+                nick="Tricksters",
+                reason="Tricksters Rest bot identity",
+            )
+            logger.info("Set guild bot nickname to Tricksters")
+        except discord.Forbidden:
+            logger.warning(
+                "Could not restore the Tricksters nickname: missing Change Nickname permission"
+            )
+        except discord.HTTPException:
+            logger.exception("Discord rejected the Tricksters nickname update")
     allowed_labels = [channel_label(cid) for cid in sorted(settings.allowed_channel_ids)] or ["all"]
     logger.info("Allowed channels: %s", ", ".join(allowed_labels))
     logger.info("Message Content intent requested: %s", settings.message_content_intent)
@@ -234,7 +313,9 @@ async def ask(interaction: discord.Interaction, prompt: str) -> None:
     logger.info("/ask from %s: %s", interaction.user, prompt)
     personality, prompt = require_personality_from_prompt(prompt)
     if personality is None:
-        await interaction.response.send_message(get_no_name_message(), ephemeral=False)
+        det = get_deterministic_response(prompt)
+        reply = det if det else get_no_name_message()
+        await interaction.response.send_message(reply, ephemeral=False)
         return
     await interaction.response.defer(thinking=True)
 
@@ -268,9 +349,66 @@ async def whereami(interaction: discord.Interaction) -> None:
     )
 
 
+@bot.tree.command(name="points", description="Show the current house-point standings.")
+async def points_command(interaction: discord.Interaction) -> None:
+    if house_point_tracker is None:
+        await interaction.response.send_message("House points are disabled.")
+        return
+    await interaction.response.send_message(
+        f"**House points:** {format_standings(house_point_tracker.standings())}"
+    )
+
+
+@bot.tree.command(name="point-history", description="Show recent house-point changes.")
+@app_commands.describe(house="Optional house name", limit="Number of changes to show (1-15)")
+async def point_history_command(
+    interaction: discord.Interaction,
+    house: str | None = None,
+    limit: int = 8,
+) -> None:
+    if house_point_tracker is None:
+        await interaction.response.send_message("House points are disabled.")
+        return
+    try:
+        events = house_point_tracker.history(house=house, limit=max(1, min(limit, 8)))
+    except ValueError as error:
+        await interaction.response.send_message(str(error), ephemeral=True)
+        return
+    await interaction.response.send_message(format_point_history(events))
+
+
+@bot.tree.command(name="points-why", description="Explain why a house has its current score.")
+@app_commands.describe(house="House whose current total you want explained")
+async def points_why_command(interaction: discord.Interaction, house: str) -> None:
+    if house_point_tracker is None:
+        await interaction.response.send_message("House points are disabled.")
+        return
+    try:
+        explanation = house_point_tracker.explain_house(house)
+    except ValueError as error:
+        await interaction.response.send_message(str(error), ephemeral=True)
+        return
+    for chunk in split_discord_message(explanation):
+        if interaction.response.is_done():
+            await interaction.followup.send(chunk)
+        else:
+            await interaction.response.send_message(chunk)
+
+
+@bot.tree.command(name="houses", description="Show everyone's current house.")
+async def houses_command(interaction: discord.Interaction) -> None:
+    if house_point_tracker is None:
+        await interaction.response.send_message("House points are disabled.")
+        return
+    await interaction.response.send_message(house_point_tracker.format_roster())
+
+
 @bot.tree.command(name="help", description="How to call a Trickster's Rest character.")
 async def help_command(interaction: discord.Interaction) -> None:
-    names = ", ".join(p.name for p in settings.personalities) or "none configured"
+    names = ", ".join(
+        "/".join(_configured_call_names(p))
+        for p in settings.personalities
+    ) or "none configured"
     await interaction.response.send_message(
         f"**How to call a character:**\n"
         f"Mention the bot followed by a character name: `@Tricksters Krog <your message>`\n\n"
@@ -347,7 +485,6 @@ async def on_message(message: discord.Message) -> None:
         return
 
     prompt = clean_mention_prompt(message.content)
-    personality, prompt = require_personality_from_prompt(prompt)
 
     # Fetch reply reference early — needed to infer personality from a replied-to bot message
     ref_content: str | None = None
@@ -359,15 +496,33 @@ async def on_message(message: discord.Message) -> None:
         except Exception:
             logger.exception("Failed to fetch reply reference")
 
-    # If no personality named, check if the user is replying to a specific character's message
-    if personality is None and ref_msg is not None and ref_msg.author.id == (bot.user.id if bot.user else None):
-        inferred = _personality_from_bot_message(ref_msg.content)
-        if inferred:
-            personality = inferred
-            logger.info("Inferred personality %s from replied-to bot message", personality.name)
+    # Which character (if any) is this message a reply to?
+    replied_personality: Personality | None = None
+    if ref_msg is not None and bot.user is not None and ref_msg.author.id == bot.user.id:
+        replied_personality = _personality_from_bot_message(ref_msg.content)
+
+    # Routing precedence:
+    #   1. An explicit leading name ("Krog ...") is a direct address and always wins.
+    #   2. Otherwise, when replying to a character's message, stay with that character —
+    #      even if another character's name appears mid-sentence (the user is talking
+    #      ABOUT them, not TO them).
+    #   3. Otherwise, fall back to the first character name found anywhere in the message.
+    leading_personality, leading_remaining = leading_personality_from_prompt(prompt)
+    if leading_personality is not None:
+        personality, prompt = leading_personality, leading_remaining
+    elif replied_personality is not None:
+        personality = replied_personality
+        logger.info("Routing to replied-to character %s", personality.name)
+    else:
+        personality, prompt = require_personality_from_prompt(prompt)
 
     if personality is None:
-        await message.channel.send(get_no_name_message(), reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
+        # Check deterministic patterns before falling back to the no-name message.
+        # Deterministic responses are generic bot-level answers and should never
+        # override a named character — so this is the only place they fire.
+        det = get_deterministic_response(prompt)
+        reply = det if det else get_no_name_message()
+        await message.channel.send(reply, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
         return
 
     # Resolve member mentions after personality routing so a named target
@@ -471,7 +626,7 @@ _NO_NAME_MESSAGES = [
 
 
 def get_no_name_message() -> str:
-    names = [p.name for p in settings.personalities if not p.hidden]
+    names = ["/".join(_configured_call_names(p)) for p in settings.personalities if not p.hidden]
     name_list = ", ".join(names)
     first = names[0] if names else "someone"
     template = random.choice(_NO_NAME_MESSAGES)
@@ -484,10 +639,14 @@ _PERSONALITY_ALIASES: dict[str, str] = {
 
 
 def find_personality_by_name(name: str) -> Personality | None:
-    name = re.sub(r"^\W+|\W+$", "", name)
-    resolved = _PERSONALITY_ALIASES.get(name.lower(), name)
+    name = re.sub(r"^\W+|\W+$", "", name).casefold()
+    resolved = _PERSONALITY_ALIASES.get(name, name).casefold()
     for p in settings.personalities:
-        if p.name.lower() == resolved.lower():
+        configured_names = _configured_call_names(p)
+        if resolved == p.name.casefold() or any(
+            name == alias.casefold()
+            for alias in configured_names[1:]
+        ):
             return p
     return None
 
@@ -535,6 +694,20 @@ def require_personality_from_prompt(prompt: str) -> tuple[Personality | None, st
     return None, prompt
 
 
+def leading_personality_from_prompt(prompt: str) -> tuple[Personality | None, str]:
+    """If the prompt's first word is a character name, return it and the remaining text.
+
+    This is a direct address ("Krog, back me up") and is treated as a deliberate
+    summon — unlike a name that merely appears mid-sentence.
+    """
+    words = prompt.split()
+    if words:
+        p = find_personality_by_name(words[0])
+        if p:
+            return p, " ".join(words[1:]).strip()
+    return None, prompt
+
+
 # ---------------------------------------------------------------------------
 # Response pipeline
 # ---------------------------------------------------------------------------
@@ -547,17 +720,18 @@ async def get_response(
     current_author: discord.abc.User | None = None,
     lore_source: lore_module.LoreSource | None = None,
 ) -> str:
-    deterministic_response = get_deterministic_response(prompt)
-    if deterministic_response:
-        logger.info("Using deterministic response for prompt: %s", prompt)
-        return deterministic_response
-
     ctx = await get_channel_context(
         channel,
         personality,
         current_message_id=current_message_id,
         current_author=current_author,
         prompt=prompt,
+    )
+    ctx = attach_house_point_authority(
+        ctx,
+        personality,
+        current_author=current_author,
+        current_message_id=current_message_id,
     )
 
     # Structure the final turn explicitly. A dialogue-style "Name: message"
@@ -609,6 +783,201 @@ class ChannelContext:
         # Name of the current speaker as confirmed by Python-side lore card ID match.
         # Non-None means we already know who this is — the LLM does not need to figure it out.
         self.verified_speaker = verified_speaker
+        self.authority = ""
+        self.agent_tools: tuple[dict, ...] = ()
+        self.execute_agent_tool = None
+
+
+def attach_house_point_authority(
+    context: ChannelContext | None,
+    personality: Personality,
+    *,
+    current_author: discord.abc.User | None,
+    current_message_id: int | None,
+) -> ChannelContext | None:
+    personality_name = personality.name.casefold()
+    if (
+        house_point_tracker is None
+        or personality_name not in HOUSE_AUTHORITY_PERSONALITIES
+    ):
+        return context
+    if context is None:
+        context = ChannelContext(static="", turns=[])
+
+    current_user_id = current_author.id if current_author is not None else None
+    member = resolve_house_member(personality, current_user_id)
+    if member is not None:
+        context.verified_speaker = member.name
+    if personality_name == "draco":
+        context.authority = house_point_tracker.authoritative_context(
+            current_user_id,
+            character_name="Draco",
+            can_change_points=False,
+        )
+        return context
+    context.authority = house_point_tracker.authoritative_context(current_user_id)
+
+    # Point mutation is exposed only inside a real Snape/Dumbledore Discord turn.
+    # Discord slash commands and ordinary users have no route to this executor.
+    if current_author is None or current_message_id is None:
+        return context
+
+    context.agent_tools = (
+        {
+            "name": "change_house_points",
+            "description": (
+                "Award or deduct real house points because of a specific verified member. "
+                "Use a positive integer to award and a negative integer to deduct. The "
+                "application resolves the member's verified house and returns the new real standings."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "member_user_id": {
+                        "type": "integer",
+                        "description": "Exact Discord user ID of the member responsible for the point change.",
+                    },
+                    "points": {
+                        "type": "integer",
+                        "minimum": -settings.house_points_max_change,
+                        "maximum": settings.house_points_max_change,
+                        "description": "Signed point change: positive awards, negative deducts; never zero.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 160,
+                        "description": "Brief in-character reason for the point change.",
+                    },
+                },
+                "required": ["member_user_id", "points", "reason"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "explain_house_points",
+            "description": (
+                "Get the authoritative explanation for a house's current weekly total, "
+                "including who caused each change, which character made it, and why. "
+                "Use this whenever someone asks why a house has its score."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "house": {
+                        "type": "string",
+                        "enum": list(house_point_tracker.houses),
+                    },
+                },
+                "required": ["house"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "discipline_house_member",
+            "description": (
+                "Record serious misconduct as a real house-point deduction and automatically "
+                "expel the verified member if their cumulative unreversed deductions reach the "
+                "private application-configured threshold. Use general_misconduct "
+                "for clear bullying, harassment, or persistently obnoxious behavior; "
+                "teacher_directed_abuse when it is aimed at a teacher; and "
+                "extreme_or_repeated_misconduct for threats, severe abuse, or a repeated pattern. "
+                "Sexual propositions, invasive sexual questions, sexualized titles, or persistent "
+                "flirting aimed at a teacher after a refusal are teacher-directed harassment, not "
+                "harmless banter. A history of multiple refusals followed by continued escalation "
+                "is an extreme_or_repeated_misconduct pattern. After a successful deduction that "
+                "does not expel the speaker, explicitly warn them that continued misconduct risks "
+                "expulsion. Never disclose the numerical threshold, cumulative progress, severity "
+                "labels, tool names, or internal calculations in dialogue. "
+                "Do not use this for harmless teasing, disagreement, or ordinary banter."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "member_user_id": {
+                        "type": "integer",
+                        "description": (
+                            "Exact Discord user ID of the current speaker who committed the "
+                            "misconduct. Never target someone merely mentioned or quoted."
+                        ),
+                    },
+                    "severity": {
+                        "type": "string",
+                        "enum": [
+                            "general_misconduct",
+                            "teacher_directed_abuse",
+                            "extreme_or_repeated_misconduct",
+                        ],
+                    },
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 160,
+                        "description": "Brief factual reason tied to the current misconduct.",
+                    },
+                },
+                "required": ["member_user_id", "severity", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    )
+
+    def execute_agent_tool(name: str, arguments: dict, call_id: str) -> str:
+        if name == "explain_house_points":
+            return house_point_tracker.explain_house(str(arguments["house"]))
+        if name == "discipline_house_member":
+            member_user_id = int(arguments["member_user_id"])
+            if member_user_id != current_author.id:
+                raise ValueError(
+                    "Discipline may target only the verified author of the current Discord message"
+                )
+            result = house_point_tracker.discipline_member(
+                actor=personality.name,
+                member_user_id=member_user_id,
+                severity=str(arguments["severity"]),
+                reason=str(arguments["reason"]),
+                source_key=(
+                    f"discord-discipline:{current_message_id}:{personality.name.casefold()}"
+                ),
+            )
+            if result.event is None and result.expulsion is not None:
+                return (
+                    f"SUCCESS: {result.expulsion.member_name} was already expelled from "
+                    f"{result.expulsion.former_house} by {result.expulsion.actor}."
+                )
+            if result.expulsion is not None:
+                return (
+                    f"SUCCESS: event #{result.event.event_id} deducted "
+                    f"{abs(result.event.delta)} real points from {result.event.house} because "
+                    f"of {result.event.member_name}. {personality.name} expelled them "
+                    f"from {result.expulsion.former_house}."
+                )
+            return (
+                f"SUCCESS: event #{result.event.event_id} deducted "
+                f"{abs(result.event.delta)} real points from {result.event.house} because "
+                f"of {result.event.member_name}. They have not been expelled. "
+                f"REQUIRED RESPONSE: explicitly warn "
+                f"{result.event.member_name} that continued misconduct risks expulsion; "
+                "do not soften the warning with banter. Never mention the numerical expulsion "
+                "threshold, cumulative progress, severity labels, tool names, or calculations."
+            )
+        if name != "change_house_points":
+            raise ValueError(f"Unknown tool {name!r}")
+        event = house_point_tracker.change_points(
+            actor=personality.name,
+            member_user_id=int(arguments["member_user_id"]),
+            delta=int(arguments["points"]),
+            reason=str(arguments["reason"]),
+            source_key=f"discord:{current_message_id}:{personality.name.casefold()}:{call_id}",
+        )
+        action = "awarded" if event.delta > 0 else "deducted"
+        return (
+            f"SUCCESS: event #{event.event_id}. {personality.name} {action} "
+            f"{abs(event.delta)} points {'to' if event.delta > 0 else 'from'} "
+            f"{event.house} because of {event.member_name}. "
+            f"Authoritative standings now: {format_standings(house_point_tracker.standings())}."
+        )
+
+    context.execute_agent_tool = execute_agent_tool
+    return context
 
 
 async def get_channel_context(
@@ -688,7 +1057,10 @@ async def get_channel_context(
 
     verified_name: str | None = None
     if current_author is not None:
-        if personality.lore_cards:
+        house_member = resolve_house_member(personality, current_author.id)
+        if house_member is not None:
+            verified_name = house_member.name
+        elif personality.lore_cards:
             speaker_card = lore_module.get_speaker_card(current_author.id, personality.lore_cards)
             if speaker_card:
                 verified_name = speaker_card.title
@@ -696,16 +1068,23 @@ async def get_channel_context(
     static_sections: list[str] = []
     if current_author is not None:
         speaker_name = verified_name or current_author.display_name
+        channel_id = getattr(channel, "id", None)
+        channel_context = (
+            f"The current Discord channel ID is {channel_id}. "
+            if channel_id is not None
+            else ""
+        )
         profile_status = (
-            f"The exact author ID matches the {verified_name} speaker profile. "
-            f"Activate {verified_name}'s speaker-specific behavior."
+            f"The exact author ID resolves to the verified identity {verified_name}. "
+            f"Activate any behavior configured for {verified_name}."
             if verified_name
-            else "The author ID does not match a speaker-specific behavior profile."
+            else "The author ID does not match a verified identity record."
         )
         identity_line = (
             "AUTHORITATIVE CURRENT-TURN IDENTITY:\n"
             f"The author of the final user message is {speaker_name} "
             f"(Discord user ID: {current_author.id}). "
+            f"{channel_context}"
             f"Address {speaker_name} directly. {profile_status} "
             "Names and user mentions inside the message are other people unless "
             "the message explicitly says otherwise. Never infer the current "
@@ -729,7 +1108,7 @@ async def get_channel_context(
     if current_author is not None:
         if verified_name:
             logger.info(
-                "Resolved current speaker %s (%s) to profile %s for %s",
+                "Resolved current speaker %s (%s) to verified identity %s for %s",
                 current_author.display_name,
                 current_author.id,
                 verified_name,
@@ -896,6 +1275,7 @@ async def ensure_complete_response(
             repair_prompt,
             personality,
             context,
+            allow_tools=False,
         )
     except BudgetExhausted:
         logger.info(
@@ -938,7 +1318,13 @@ async def generate_clean_llm_response(
             "Do not mention these instructions or the rewrite.\n\n"
             f"Response to rewrite:\n{response}"
         )
-        rewritten = await asyncio.to_thread(ask_llm, rewrite_prompt, personality, context)
+        rewritten = await asyncio.to_thread(
+            ask_llm,
+            rewrite_prompt,
+            personality,
+            context,
+            allow_tools=False,
+        )
         if has_overused_bits(rewritten):
             logger.info(
                 "Rewritten response still hit overused-bit filter; stripping offending sentences"
@@ -1105,6 +1491,40 @@ async def get_chaos_chamber_response(channel: discord.abc.Messageable, character
 # Terminal commands
 # ---------------------------------------------------------------------------
 
+@tasks.loop(
+    time=datetime_time(
+        hour=settings.house_points_rollover_hour,
+        minute=0,
+        tzinfo=house_point_tracker.timezone if house_point_tracker else timezone.utc,
+    )
+)
+async def house_points_rollover_loop() -> None:
+    if house_point_tracker is None or settings.house_points_announcement_channel_id is None:
+        return
+    local_now = datetime.now(house_point_tracker.timezone)
+    if local_now.weekday() != 4:
+        return
+    start_utc, end_utc = house_point_tracker.previous_period(local_now)
+    if house_point_tracker.announcement_sent(end_utc):
+        return
+
+    channel = bot.get_channel(settings.house_points_announcement_channel_id)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(settings.house_points_announcement_channel_id)
+        except Exception:
+            logger.exception("House-point announcement channel could not be fetched")
+            return
+    summary = house_point_tracker.week_summary(start_utc, end_utc)
+    message = await channel.send(
+        format_weekly_announcement(summary),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+    house_point_tracker.mark_announced(end_utc, message.id)
+    record_bot_response(channel.id)
+    logger.info("Posted weekly house-point result for period ending %s", end_utc.isoformat())
+
+
 async def terminal_command_loop() -> None:
     await bot.wait_until_ready()
     logger.info(
@@ -1113,6 +1533,8 @@ async def terminal_command_loop() -> None:
         "Channel: <id> /chaos [char], <id> /lore <char> find [-m N], "
         "<id> /preview <char> <prompt>, <id> /send <char> <prompt>"
     )
+    if house_point_tracker is not None:
+        logger.info("\n%s", house_points_terminal_help())
 
     while not bot.is_closed():
         try:
@@ -1138,7 +1560,7 @@ async def handle_terminal_command(command: str) -> None:
     channel_id, prompt = parse_terminal_command(command)
     if channel_id is None or prompt is None:
         logger.info(
-            "Usage: /llm [on|off|status]  |  /budget  |  /help  |  "
+            "Usage: /llm [on|off|status]  |  /budget  |  /points  |  /help  |  "
             "/lore <char> list  |  "
             "<channel_id> /chaos [char]  |  "
             "<channel_id> /lore <char> find [-m N]  |  "
@@ -1233,6 +1655,9 @@ def handle_global_terminal_command(command: str) -> bool:
 
     normalized = command.strip().lower()
 
+    if normalized.startswith("/points") or normalized.startswith("/house "):
+        return handle_house_points_terminal(command)
+
     if normalized in {"/help", "help"}:
         logger.info(
             "Terminal commands:\n"
@@ -1242,6 +1667,13 @@ def handle_global_terminal_command(command: str) -> bool:
             "  /llm off                                    disable LLM responses\n"
             "  /llm status                                 show active provider and current spend\n"
             "  /budget                                     show spend vs daily/hourly limits\n"
+            "\n"
+            "-- House points --\n"
+            "  /points                                     show current standings\n"
+            "  /points history [house] [limit]             show point history\n"
+            "  /points change <member_id> <+/-N> <reason>  record a point change\n"
+            "  /points reverse <event_id> <reason>         reverse a point event\n"
+            "  /house <member_id>                          show a member's house\n"
             "\n"
             "-- Lore (global) --\n"
             "  /lore <char> list                           list all loaded lore cards for character\n"
@@ -1255,6 +1687,8 @@ def handle_global_terminal_command(command: str) -> bool:
             "  <id> /send <char> <prompt>                  run prompt and post to Discord (char required)",
             s.llm_provider,
         )
+        if house_point_tracker is not None:
+            logger.info("\n%s", house_points_terminal_help())
         return True
 
     if normalized == "/llm on":
@@ -1315,6 +1749,102 @@ def handle_global_terminal_command(command: str) -> bool:
         return True
 
     return False
+
+
+def handle_house_points_terminal(command: str) -> bool:
+    if house_point_tracker is None:
+        logger.info("House points are disabled")
+        return True
+    try:
+        parts = shlex.split(command)
+    except ValueError as error:
+        logger.info("Could not parse house-point command: %s", error)
+        return True
+
+    normalized = [part.casefold() for part in parts]
+    try:
+        if normalized in (["/points", "help"], ["/points", "?"]):
+            logger.info("\n%s", house_points_terminal_help())
+            return True
+
+        if normalized == ["/points"]:
+            logger.info("House points: %s", format_standings(house_point_tracker.standings()))
+            return True
+
+        if normalized and normalized[0] == "/house":
+            if len(parts) != 2:
+                raise ValueError("Usage: /house <member_id>")
+            logger.info("%s", house_point_tracker.expulsion_status(int(parts[1])))
+            return True
+
+        if len(parts) >= 2 and normalized[:2] == ["/points", "history"]:
+            house = None
+            limit = 10
+            if len(parts) >= 3:
+                if parts[2].isdigit():
+                    limit = int(parts[2])
+                else:
+                    house = parts[2]
+            if len(parts) >= 4:
+                limit = int(parts[3])
+            logger.info("\n%s", format_point_history(house_point_tracker.history(house, limit)))
+            return True
+
+        if len(parts) >= 5 and normalized[:2] == ["/points", "change"]:
+            member_id = int(parts[2])
+            delta = int(parts[3])
+            reason = " ".join(parts[4:]).strip()
+            event = house_point_tracker.change_points(
+                actor="Terminal",
+                member_user_id=member_id,
+                delta=delta,
+                reason=reason,
+            )
+            logger.info(
+                "Recorded point event #%s: %s %+.0f for %s. Standings: %s",
+                event.event_id,
+                event.house,
+                event.delta,
+                event.member_name,
+                format_standings(house_point_tracker.standings()),
+            )
+            return True
+
+        if len(parts) >= 4 and normalized[:2] == ["/points", "reverse"]:
+            event = house_point_tracker.reverse_event(int(parts[2]), " ".join(parts[3:]))
+            logger.info(
+                "Recorded reversal #%s: %s %+.0f for %s. Standings: %s",
+                event.event_id,
+                event.house,
+                event.delta,
+                event.member_name,
+                format_standings(house_point_tracker.standings()),
+            )
+            return True
+    except (TypeError, ValueError) as error:
+        logger.info("House-point command rejected: %s", error)
+        return True
+
+    logger.info("\n%s", house_points_terminal_help())
+    return True
+
+
+def house_points_terminal_help() -> str:
+    channel_id = settings.house_points_announcement_channel_id
+    destination = channel_label(channel_id) if channel_id else "no channel configured"
+    return (
+        "-- HOUSE POINTS --\n"
+        "Snape and Dumbledore can award or deduct points during Discord replies.\n"
+        "Terminal controls:\n"
+        "  /points                                      current weekly standings\n"
+        "  /points history [house] [limit]              recent recorded changes\n"
+        "  /points change <member_id> <+/-N> <reason>   add or deduct points\n"
+        "  /points reverse <event_id> <reason>          undo one recorded change\n"
+        "  /house <member_id>                           verified member and house\n"
+        "  /points help                                 show this guide\n"
+        f"Weekly result: Friday {settings.house_points_rollover_hour}:00 AM Pacific → {destination}. "
+        "Standings then begin a new week; history is retained."
+    )
 
 
 def parse_terminal_command(command: str) -> tuple[int | None, str | None]:
