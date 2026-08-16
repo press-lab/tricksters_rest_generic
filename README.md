@@ -2,7 +2,11 @@
 
 A multi-personality Discord bot. Users call characters by name: `@Tricksters Goblin what's in the cellar?`. Unknown name or no name picks a character at random.
 
-Current characters: **Krog**, **Goblin**, **Vixara**.
+The active character set is defined by `[[personality.characters]]` entries in
+`bot_config.toml`; names and aliases are loaded at startup.
+
+For the module map, startup flow, dependency rules, runtime-file policy, tests,
+and safe Git rollback procedure, see [ARCHITECTURE_CONTEXT.md](ARCHITECTURE_CONTEXT.md).
 
 ## Setup
 
@@ -32,6 +36,9 @@ OPENROUTER_API_KEY=...  # only required when [llm.fallback] is enabled
 ```powershell
 python bot.py
 ```
+
+For a local terminal conversation using the same composition root and character
+registry, run `python chat.py [character]`.
 
 ## Discord usage
 
@@ -87,15 +94,11 @@ The bot accepts commands from stdin while running.
 /house <member_id>                         show a member's verified house
 
 /lore <char> list                          list loaded lore cards
-/lore <char> inbox                         show pending captured proposals
-/lore <char> accept all                    accept all proposals
-/lore <char> accept <id> [triggers=t1,t2]  accept one, optional trigger override
-/lore <char> reject all
-/lore <char> reject <id>
 
 <channel_id> /chaos [char]                 trigger chaos post
 <channel_id> /lore <char> find [-m N]      scan channel for new lore (default N=150)
 <channel_id> /count [N]                    count messages in channel
+<channel_id> /dump [N]                     write recent messages under lore_scrapes/
 <channel_id> /preview <char> <prompt>      test prompt, print only
 <channel_id> /send <char> <prompt>         run prompt and post to Discord
 ```
@@ -131,3 +134,14 @@ timeout_seconds = 45
 
 Authentication and ordinary bad-request errors do not automatically fail over.
 Agent turns are not replayed after a tool has already changed external state.
+
+## Tests
+
+The supported suite uses the standard library only:
+
+```powershell
+.\.venv311\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Additional compile, import-side-effect, and composition smoke checks are listed
+in [ARCHITECTURE_CONTEXT.md](ARCHITECTURE_CONTEXT.md#validation).
