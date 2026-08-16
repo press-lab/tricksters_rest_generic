@@ -1,5 +1,4 @@
 """Standalone script: dump Discord channel messages to lore_scrapes/."""
-import asyncio
 import time
 from pathlib import Path
 
@@ -7,21 +6,16 @@ import discord
 from dotenv import load_dotenv
 import os
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
-
 CHANNELS = [
+    1513315475403178105,
     1512162994765824073,
-    1512294453921058846,
 ]
 LIMIT = 2000
 OUT_DIR = Path(__file__).resolve().parent / "lore_scrapes"
 
-intents = discord.Intents.default()
-intents.message_content = True
-client = discord.Client(intents=intents)
+client: discord.Client
 
 
-@client.event
 async def on_ready():
     print(f"Logged in as {client.user}")
     OUT_DIR.mkdir(exist_ok=True)
@@ -39,4 +33,15 @@ async def on_ready():
     await client.close()
 
 
-client.run(os.environ["DISCORD_TOKEN"])
+def main() -> None:
+    global client
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+    intents = discord.Intents.default()
+    intents.message_content = True
+    client = discord.Client(intents=intents)
+    client.event(on_ready)
+    client.run(os.environ["DISCORD_TOKEN"])
+
+
+if __name__ == "__main__":
+    main()

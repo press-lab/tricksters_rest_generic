@@ -1,0 +1,103 @@
+houses = ["Gryffindor", "Hufflepuff", "Ravenclaw", "Slytherin", "Goober"]
+
+[[members]]
+discord_user_id = 811938602736156703
+name = "Pan (Pantuso)"
+house = "Gryffindor"
+
+[[members]]
+discord_user_id = 365237280660520963
+name = "Crys (Cryselia)"
+house = "Gryffindor"
+
+[[members]]
+discord_user_id = 1456053494871232728
+name = "Tony (Meatball Tony)"
+house = "Gryffindor"
+
+[[members]]
+discord_user_id = 1505928382259396651
+name = "Vael (Lord Vaeldrith)"
+house = "Gryffindor"
+
+[[members]]
+discord_user_id = 1356773493600944230
+name = "Star (Lady Starglitter)"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 1497007493438636133
+name = "Emi (Emilia)"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 612016702166925312
+name = "Lil Pea (Pea)"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 621245144460427297
+name = "Kiki (Kikilicous)"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 1471268678917029949
+name = "Leylin"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 398794933345189889
+name = "Pix (CaptainPix)"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 706575570825117696
+name = "Rockhopper"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 523596074615701506
+name = "Shaggy"
+house = "Hufflepuff"
+
+[[members]]
+discord_user_id = 720319444890550362
+name = "Mermaid"
+house = "Ravenclaw"
+
+[[members]]
+discord_user_id = 1387610545921724456
+name = "Fashara"
+house = "Ravenclaw"
+
+[[members]]
+discord_user_id = 1144338588394328255
+name = "BirdyRae"
+house = "Ravenclaw"
+
+[[members]]
+discord_user_id = 679319197691543572
+name = "Phoebe Boofay"
+house = "Ravenclaw"
+
+[[members]]
+discord_user_id = 1410454202169167943
+name = "Lune (TrickyLune)"
+house = "Slytherin"
+
+[[members]]
+discord_user_id = 334192594953437186
+name = "Reynaud"
+house = "Slytherin"
+
+[[members]]
+discord_user_id = 217692837624414209
+name = "Takeda (Keda)"
+house = "Slytherin"
+# Historical deductions that predate the current point-event database.
+prior_points_lost = 300
+
+[[members]]
+discord_user_id = 1450757735330091124
+name = "Sam (Saxy Sam)"
+house = "Goober"

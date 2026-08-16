@@ -13,7 +13,6 @@ except ModuleNotFoundError:
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "bot_config.toml"
 PERSONALITIES_DIR = BASE_DIR / "personalities"
-load_dotenv(BASE_DIR / ".env")
 
 
 PROVIDER_DEFAULTS = {
@@ -21,6 +20,11 @@ PROVIDER_DEFAULTS = {
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-v4-flash",
         "key_env": "DEEPSEEK_API_KEY",
+    },
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "openrouter/free",
+        "key_env": "OPENROUTER_API_KEY",
     },
 }
 
@@ -62,6 +66,8 @@ class Personality:
     trigger_users: frozenset[str]
     # 1-in-N chance of ignoring a call (0 = never ignore)
     ignore_chance: int
+    # Additional configured names that route to this same personality.
+    aliases: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -78,6 +84,13 @@ class Settings:
     llm_base_url: str
     llm_model: str
     llm_timeout_seconds: float
+    llm_fallback_enabled: bool
+    llm_fallback_provider: str
+    llm_fallback_api_key: str | None
+    llm_fallback_api_format: str
+    llm_fallback_base_url: str
+    llm_fallback_model: str
+    llm_fallback_timeout_seconds: float
     # Spend limits
     budget_daily_limit_usd: float
     budget_hourly_limit_usd: float
@@ -99,6 +112,16 @@ class Settings:
     context_max_characters: int
     context_include_bot_messages: bool
     chaos_chamber_channels: tuple[ChaosChannel, ...]
+    lore_trusted_update_user_ids: frozenset[int]
+    # House points
+    house_points_enabled: bool
+    house_points_roster_file: str
+    house_points_database_file: str
+    house_points_announcement_channel_id: int | None
+    house_points_timezone: str
+    house_points_rollover_hour: int
+    house_points_max_change: int
+    house_points_expulsion_threshold: int
 
 
 def required(name: str) -> str:
@@ -115,9 +138,17 @@ def optional_int(name: str) -> int | None:
     return int(value)
 
 
-def load_settings() -> Settings:
-    config = load_bot_config()
+def load_settings(
+    *,
+    base_dir: Path = BASE_DIR,
+    env_file: Path | None = None,
+) -> Settings:
+    """Load runtime configuration when called by an application entrypoint."""
+    load_dotenv(env_file or base_dir / ".env")
+    personalities_dir = base_dir / "personalities"
+    config = load_bot_config(base_dir / "bot_config.toml")
     llm_config = config.get("llm", {})
+    fallback_config = llm_config.get("fallback", {})
     response_style_config = config.get("response_style", {})
     discord_config = config.get("discord", {})
     deterministic_config = config.get("deterministic", {})
@@ -125,6 +156,8 @@ def load_settings() -> Settings:
     context_config = config.get("context", {})
     chaos_config = config.get("chaos_chamber", {})
     personality_config = config.get("personality", {})
+    lore_config = config.get("lore", {})
+    house_points_config = config.get("house_points", {})
 
     provider = llm_config.get("provider", "deepseek").lower()
     if provider not in PROVIDER_DEFAULTS:
@@ -140,7 +173,30 @@ def load_settings() -> Settings:
     if not api_key:
         raise RuntimeError(f"Missing {defaults['key_env']} or OPENAI_API_KEY")
 
+    fallback_enabled = bool(fallback_config.get("enabled", False))
+    fallback_provider = str(fallback_config.get("provider", "openrouter")).lower()
+    if fallback_provider not in PROVIDER_DEFAULTS:
+        choices = ", ".join(PROVIDER_DEFAULTS)
+        raise RuntimeError(f"bot_config.toml llm.fallback.provider must be one of: {choices}")
+    fallback_defaults = PROVIDER_DEFAULTS[fallback_provider]
+    fallback_api_format = str(fallback_config.get("api_format", "openai")).lower()
+    if fallback_api_format not in {"openai", "anthropic"}:
+        raise RuntimeError("bot_config.toml llm.fallback.api_format must be openai or anthropic")
+    fallback_key_env = str(
+        fallback_config.get("key_env", fallback_defaults["key_env"])
+    ).strip()
+    fallback_api_key = os.getenv(fallback_key_env) if fallback_key_env else None
+    if fallback_enabled and not fallback_api_key:
+        raise RuntimeError(f"Missing fallback provider environment variable: {fallback_key_env}")
+
     budget_config = config.get("budget", {})
+
+    global_lore_file = str(lore_config.get("global_lore_cards_file", "")).strip() or None
+    global_lore_cards = (
+        load_lore_cards(global_lore_file, personalities_dir=personalities_dir)
+        if global_lore_file
+        else ()
+    )
 
     return Settings(
         discord_token=required("DISCORD_TOKEN"),
@@ -157,6 +213,22 @@ def load_settings() -> Settings:
         ),
         llm_model=llm_config.get("model", defaults["model"]),
         llm_timeout_seconds=float(llm_config.get("timeout_seconds", 45)),
+        llm_fallback_enabled=fallback_enabled,
+        llm_fallback_provider=fallback_provider,
+        llm_fallback_api_key=fallback_api_key,
+        llm_fallback_api_format=fallback_api_format,
+        llm_fallback_base_url=fallback_config.get(
+            "base_url",
+            (
+                f"{fallback_defaults['base_url']}/anthropic"
+                if fallback_api_format == "anthropic"
+                else fallback_defaults["base_url"]
+            ),
+        ),
+        llm_fallback_model=fallback_config.get("model", fallback_defaults["model"]),
+        llm_fallback_timeout_seconds=float(
+            fallback_config.get("timeout_seconds", llm_config.get("timeout_seconds", 45))
+        ),
         budget_daily_limit_usd=float(budget_config.get("daily_limit_usd", 0.50)),
         budget_hourly_limit_usd=float(budget_config.get("hourly_limit_usd", 0.10)),
         budget_exhausted_messages=budget_config.get("exhausted_messages", [
@@ -166,7 +238,12 @@ def load_settings() -> Settings:
             "Spirit coins depleted.",
             "The ether is tapped. Come back later.",
         ]),
-        personalities=load_personalities(personality_config, response_style_config),
+        personalities=load_personalities(
+            personality_config,
+            response_style_config,
+            global_lore_cards,
+            personalities_dir=personalities_dir,
+        ),
         default_personality=personality_config.get("default", "") or None,
         response_style_min_words=int(response_style_config.get("min_words", 15)),
         response_style_max_words=int(response_style_config.get("max_words", 120)),
@@ -180,10 +257,35 @@ def load_settings() -> Settings:
         context_max_characters=int(context_config.get("max_characters", 8000)),
         context_include_bot_messages=bool(context_config.get("include_bot_messages", False)),
         chaos_chamber_channels=load_chaos_channels(chaos_config),
+        lore_trusted_update_user_ids=frozenset(
+            int(user_id)
+            for user_id in lore_config.get("trusted_update_user_ids", [])
+            if str(user_id).strip()
+        ),
+        house_points_enabled=bool(house_points_config.get("enabled", True)),
+        house_points_roster_file=str(house_points_config.get("roster_file", "house_roster.toml")),
+        house_points_database_file=str(house_points_config.get("database_file", "house_points.sqlite3")),
+        house_points_announcement_channel_id=(
+            int(house_points_config["announcement_channel_id"])
+            if int(house_points_config.get("announcement_channel_id", 0)) > 0
+            else None
+        ),
+        house_points_timezone=str(house_points_config.get("timezone", "America/Los_Angeles")),
+        house_points_rollover_hour=int(house_points_config.get("rollover_hour", 8)),
+        house_points_max_change=int(house_points_config.get("max_change", 100)),
+        house_points_expulsion_threshold=int(
+            house_points_config.get("expulsion_threshold", 500)
+        ),
     )
 
 
-def load_personalities(personality_config: dict, response_style_config: dict) -> tuple[Personality, ...]:
+def load_personalities(
+    personality_config: dict,
+    response_style_config: dict,
+    global_lore_cards: tuple[LoreCard, ...] = (),
+    *,
+    personalities_dir: Path = PERSONALITIES_DIR,
+) -> tuple[Personality, ...]:
     global_min = int(response_style_config.get("min_words", 15))
     global_max = int(response_style_config.get("max_words", 120))
 
@@ -192,7 +294,7 @@ def load_personalities(personality_config: dict, response_style_config: dict) ->
         if not bool(char.get("enabled", True)):
             continue
         name = str(char["name"])
-        lore_file = PERSONALITIES_DIR / str(char["lore_file"])
+        lore_file = personalities_dir / str(char["lore_file"])
         if not lore_file.exists():
             raise RuntimeError(f"Personality lore file not found: {lore_file}")
         system_prompt = lore_file.read_text(encoding="utf-8").strip()
@@ -218,10 +320,20 @@ def load_personalities(personality_config: dict, response_style_config: dict) ->
 
         exhausted_messages = tuple(char.get("exhausted_messages", []))
         lore_cards_file = str(char.get("lore_cards_file", "")).strip() or None
-        lore_cards = load_lore_cards(lore_cards_file) if lore_cards_file else ()
+        lore_cards = (
+            load_lore_cards(lore_cards_file, personalities_dir=personalities_dir)
+            if lore_cards_file
+            else ()
+        )
+        lore_cards = lore_cards + global_lore_cards
         hidden = bool(char.get("hidden", False))
         trigger_users = frozenset(str(u).strip() for u in char.get("trigger_users", []) if str(u).strip())
         ignore_chance = int(char.get("ignore_chance", 0))
+        aliases = frozenset(
+            str(alias).strip()
+            for alias in char.get("aliases", [])
+            if str(alias).strip()
+        )
         result.append(Personality(
             name=name,
             system_prompt=system_prompt,
@@ -232,12 +344,17 @@ def load_personalities(personality_config: dict, response_style_config: dict) ->
             hidden=hidden,
             trigger_users=trigger_users,
             ignore_chance=ignore_chance,
+            aliases=aliases,
         ))
     return tuple(result)
 
 
-def load_lore_cards(filename: str) -> tuple[LoreCard, ...]:
-    path = PERSONALITIES_DIR / filename
+def load_lore_cards(
+    filename: str,
+    *,
+    personalities_dir: Path = PERSONALITIES_DIR,
+) -> tuple[LoreCard, ...]:
+    path = personalities_dir / filename
     if not path.exists():
         raise RuntimeError(f"Lore cards file not found: {path}")
     with path.open("rb") as f:
@@ -254,10 +371,10 @@ def load_lore_cards(filename: str) -> tuple[LoreCard, ...]:
     )
 
 
-def load_bot_config() -> dict:
-    if not CONFIG_PATH.exists():
+def load_bot_config(config_path: Path = CONFIG_PATH) -> dict:
+    if not config_path.exists():
         return {}
-    with CONFIG_PATH.open("rb") as config_file:
+    with config_path.open("rb") as config_file:
         return tomllib.load(config_file)
 
 
@@ -306,6 +423,3 @@ def load_error_messages(error_config: dict) -> dict[str, str]:
     }
     configured_messages = error_config.get("messages", {})
     return defaults | configured_messages
-
-
-settings = load_settings()

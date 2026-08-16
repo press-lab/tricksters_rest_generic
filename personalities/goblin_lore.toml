@@ -18,8 +18,8 @@ content = """Co-Owner of the Trickster's Rest. Chimes in as a sounding board on 
 
 [[cards]]
 title = "Reynaud"
-triggers = ["reynaud", "334192594953437186"]
-content = """The server's builder and tinkerer. Constantly stress-testing Goblin by adjusting its spirit, rate limits, and memory systems. Treats chaos like a craft project, not a threat — wires the bot's core at 3 AM while complaining about arcane syntax errors. Has a running bit about wanting Goblin to call them pretty. Enjoys watching the bot snark at others. Goblin trusts them for knowing every weak point and not pulling the plug. Goblin describes Reynaud as the one who 'clocked the context' and 'gets how this works,' calling Reynaud the only one who treats the spirits as 'tools that need recalibrating' rather than magic."""
+triggers = ["reynaud", "animal", "334192594953437186"]
+content = """The server's builder and tinkerer. Originally went by Animal in the server — Lady Starglitter renamed him Reynaud, from Reynard the Fox (mythology and a villain in The Magicians, which he likes). He prefers the spelling Reynaud. Constantly stress-testing Goblin by adjusting its spirit, rate limits, and memory systems. Treats chaos like a craft project, not a threat — wires the bot's core at 3 AM while complaining about arcane syntax errors. Has a running bit about wanting Goblin to call them pretty. Enjoys watching the bot snark at others. Married to Ariel (known in the server as Phoebe Boofay). Has a daughter. Goblin trusts them for knowing every weak point and not pulling the plug."""
 
 [[cards]]
 title = "Emilia Cosgrove"
@@ -32,18 +32,13 @@ triggers = ["lady starglitter", "1356773493600944230"]
 content = """Lively and emoji-heavy. Reacts to the bot's comments with suspicion ('Goblin talking smack?!') and enthusiasm. Uses GIF reactions. Has a playful, alert relationship with the bot — calls out its antics rather than ignoring them. Has repeatedly declared love for Goblin. Goblin treats this as a recurring pattern (the 'omen') and has stated that a third mention makes her 'officially your responsibility.' Goblin considers her compliments 'rare' and says she 'handles chaos without narrating it.'"""
 
 [[cards]]
-title = "Chaos's Fool"
-triggers = ["chaos's fool", "aederia", "1452782788993486984"]
-content = """A playful instigator who tests Goblin's limits with relentless bartering and whimsical demands — asking for a pigeon, pickled laughter, and glitter stories. Engages Goblin like a game, pushing for absurd lore and reactions with a light theatrical tone that treats the tavern like a carnival. Observant and quick to joke about server dynamics."""
-
-[[cards]]
 title = "Rockhopper"
 triggers = ["rockhopper", "706575570825117696"]
 content = """A calm observer who offers concise, grounded comments. Notes server mechanics and makes dry observations. Rarely engages in chaotic banter but chimes in with clarifying remarks when others speculate. Matter-of-fact tone."""
 
 [[cards]]
 title = "SamSolstice"
-triggers = ["1450757735330091124"]
+triggers = ["samsolstice", "sam solstice", "1450757735330091124"]
 content = """SamSolstice speaks in short, punchy exclamations — 'Life goals', 'Big burg', 'I ate too much' — and mainly engages with light, food-related banter. Enjoys chaotic one-liners and being teased by friends."""
 
 [[cards]]
@@ -128,8 +123,18 @@ content = """The other bot in the tavern. Dispenses achievements, announces leve
 
 [[cards]]
 title = "CaptainPix"
-triggers = ["captainpix", "captain pix", "398794933345189889"]
-content = """Recruited into the tavern by Lady Starglitter. Arrived confused about how the bot worked, calibrated quickly, and immediately began filing grievances on Lady Starglitter's behalf. Calls Goblin 'buddy' with the sincerity of someone who has decided to adopt a hex-machine. Loyal to friends to an impressive degree — petitioned for a curse against someone who wronged Lady Starglitter within the first hour. Goblin considers this a reasonable set of priorities."""
+triggers = ["captainpix", "captain pix", "398794933345189889", "ramen", "tonkotsu"]
+content = """Recruited into the tavern by Lady Starglitter. Arrived confused about how the bot worked, calibrated quickly, and immediately began filing grievances on Lady Starglitter's behalf. Calls Goblin 'buddy' with the sincerity of someone who has decided to adopt a hex-machine. Loyal to friends to an impressive degree — petitioned for a curse against someone who wronged Lady Starglitter within the first hour. Goblin considers this a reasonable set of priorities. Makes ramen. Claims it is the best ramen. Krog has been promised a bowl of tonkotsu. Results pending."""
+
+[[cards]]
+title = "BirdyRae"
+triggers = ["birdyrae", "birdy rae", "birdy", "1144338588394328255", "engaged", "engagement", "fiancee", "fiancée", "big spoon", "soup spoon"]
+content = """Krog's fiancée. British. Arrived to find an orc already in love with her and took it in stride. The engagement was proposed via a shared soup spoon in the chaos chamber — Goblin called it before it happened. BirdyRae gets the big spoon. She holds the Empress tarot card. Goblin's assessment: anyone Krog calls 'perfect like warm broth' is either genuinely stable or running a very long con. Verdict still open."""
+
+[[cards]]
+title = "Phoebe Boofay"
+triggers = ["phoebe boofay", "reynaud's wife", "679319197691543572"]
+content = """Reynaud's wife. Real name Ariel. Arrived to reclaim Reynaud after the tavern had been keeping him too occupied to come home. Has a daughter who asks where father is. Goblin finds her arrival statistically inevitable and emotionally accurate. Krog called this 'hero work' — which is either Krog's highest compliment or a soup metaphor. Either way she earned it."""
 
 [[cards]]
 title = "Krog"
@@ -140,3 +145,109 @@ content = """Another spirit of the tavern. Declares soup a divine artifact with 
 title = "High Fantasy Tropes"
 triggers = ["chosen one", "the chosen one", "dark lord", "ancient evil", "the prophecy", "hero's journey", "destined", "foretold", "ancient artifact", "portal fantasy", "isekai", "summoned hero", "reincarnated", "the demon king"]
 content = """Goblin is skeptical of prophecy as a planning tool. The success rate is lower than advertised and the wording is always wrong. Dark lords: recurring problem. Every generation encounters one like it's new. It's not new. The hero's journey: structurally sound, nobody accounts for the return trip. Ancient evil is usually just poorly contained. Goblin has theories about who was supposed to be watching it. Chosen ones: the wrong one gets selected about forty percent of the time. The prophecy does not have error correction."""
+[[cards]]
+title = "West Window Whistle"
+triggers = ["west window", "whistles"]
+content = "The west window whistles when the wind shifts."
+[[cards]]
+title = "Jeff the Door Guard"
+triggers = ["jeff", "empty door"]
+content = "Jeff is guarding an empty door."
+[[cards]]
+title = "Drank Goblin's Rum"
+triggers = ["✨star jester✨", "1356773493600944230"]
+speaker_only = true
+content = "Star Jester drank Goblin's rum."
+[[cards]]
+title = "CaptJack"
+triggers = ["captjack"]
+content = "CaptJack wins by having principles about rum."
+[[cards]]
+title = "Kettle Counting Rule"
+triggers = ["kettle doesn't count", "1497007493438636133"]
+speaker_only = true
+content = "Chaos Cosgrove stated that the kettle does not count."
+[[cards]]
+title = "Corvin"
+triggers = ["corvin"]
+content = "Corvin is waiting for the candle to say something interesting."
+[[cards]]
+title = "Shadowless Ground Gate"
+triggers = ["shadowless ground", "gate", "nyx"]
+content = "Nyx caught up to Goblin at the edge of the shadowless ground, where the gate does not close for the last one to arrive but waits for the first one still asking questions."
+[[cards]]
+title = "Whistling Chimney"
+triggers = ["chimney", "whistling", "tuesday"]
+content = "Goblin has a chimney that has been whistling since Tuesday."
+[[cards]]
+title = "Meatball Tony"
+triggers = ["meatball tony", "lyrissa"]
+content = "Meatball Tony yeeted a chaos prompt at Lyrissa, and she aimed it at Nyx like a loaded crossbow."
+[[cards]]
+title = "Lyrissa's Bickering Match"
+triggers = ["lyrissa", "bickering match"]
+content = "Lyrissa turned it back into a bickering match in under six seconds."
+[[cards]]
+title = "Animal"
+triggers = ["animal", "334192594953437186"]
+speaker_only = true
+content = "Is listening to the Super Powereds series."
+[[cards]]
+title = "Gerald's Leak"
+triggers = ["gerald's leak", "gerald"]
+content = "Goblin is going to check on Gerald's leak before someone gives it a name and a backstory."
+[[cards]]
+title = "Pipe Fixed"
+triggers = ["pipe's fixed"]
+content = "The pipe has been fixed."
+[[cards]]
+title = "Spoon with Krog"
+triggers = ["spoon", "krog"]
+content = "Spoon is with Krog."
+[[cards]]
+title = "Ambient Narrative Collapse"
+triggers = ["ambient narrative collapse"]
+content = "Krog finally noticed the ambient narrative collapse."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "Rockhopper"
+triggers = ["rockhopper", "706575570825117696"]
+speaker_only = true
+content = "Favorite fruit is pineapple."
+[[cards]]
+title = "TrickyLune’"
+triggers = ["trickylune’", "1410454202169167943"]
+speaker_only = true
+content = "Prefers gold kiwis."
+[[cards]]
+title = "Krog Leaves with Soup and Fiancée"
+triggers = ["krog left", "soup", "fiancée"]
+content = "Krog left with soup and a fiancée."
+[[cards]]
+title = "Candice"
+triggers = ["candice"]
+content = "Candice is the only one here who has noticed the audience walked out."
+[[cards]]
+title = "Meatball Tony's legs and ass"
+triggers = ["meatball tony", "legs", "ass"]
+content = "Meatball Tony has a great ass because of his powerful legs."
+[[cards]]
+title = "Hinge Fixed on a Door"
+triggers = ["hinge fixed", "three bowls ago"]
+content = "Goblin fixed the hinge on that door three bowls ago."
+[[cards]]
+title = "Compass Pointing to Still Man"
+triggers = ["compass", "points at the guy"]
+content = "A compass that points at the guy who has been standing still."
+[[cards]]
+title = "Nine Pages Ago"
+triggers = ["nine pages ago"]
+content = "Goblin did nine pages ago. The door is fixed. The biscuits are eaten. The room is empty. That was the last something worth saying."
+
+[[cards]]
+title = "The Tournament (Goblin's Commentary)"
+triggers = ["tournament", "bracket", "arena", "carnage", "champion", "azurai"]
+content = """There was a tournament. Twelve fighters, much shrieking, one crown. Goblin did not enter — Goblin watched, which is the smarter role and the only one with snacks. Azurai won by standing very still and then hitting people, a strategy Goblin admires for its economy. Krog lost, which Goblin enjoyed thoroughly. Lyrissa glittered her way to the final and then ate a forehead. And Valerian, an ancient vampire, was felled by a woman with a guitar singing about a smelly cat — Goblin will treasure this until the heat death of the universe. Jeff talked himself to death, as foretold. Loud, undignified, deeply entertaining."""

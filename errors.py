@@ -1,8 +1,5 @@
 from openai import APIConnectionError, APIError, APITimeoutError, AuthenticationError, RateLimitError
 
-from config import settings
-
-
 ERROR_TYPE_BY_EXCEPTION = (
     (RateLimitError, "rate_limit"),
     (APITimeoutError, "timeout"),
@@ -20,6 +17,9 @@ def classify_llm_error(error: Exception) -> str:
     return "generic"
 
 
-def get_user_error_message(error: Exception) -> str:
+def get_user_error_message(
+    error: Exception,
+    error_messages: dict[str, str],
+) -> str:
     error_type = classify_llm_error(error)
-    return settings.error_messages.get(error_type) or settings.error_messages["generic"]
+    return error_messages.get(error_type) or error_messages["generic"]

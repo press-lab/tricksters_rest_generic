@@ -22,11 +22,18 @@
 - Cards are matched at runtime against conversation text using word-boundary regex; injected only when triggered.
 - Meta-questions ("what do you know/remember") inject all cards with recall framing.
 - Speaker profile cards are matched by Discord user ID in triggers and framed as personal knowledge.
-- LLM responses are silently instructed to emit `<lore .../>` tags for new information.
-- Tags are stripped from responses before Discord delivery and queued to `lore_inbox.json`.
-- The keeper reviews, accepts, or rejects proposals via terminal commands.
-- Accepted cards are appended to the character's TOML file; bot restart loads them.
-- Active lore extraction (`/lore <char> find`) scans channel history in two passes (world lore + user profiles) and queues results to the same inbox.
+- Character responses do not create memory tags. A separate budget-guarded extraction call evaluates the current human source message.
+- Any accidental tags are stripped from responses before Discord delivery.
+- Captured lore is written automatically only when it includes an exact human evidence quote and passes deterministic grounding checks.
+- Any user may create a new grounded card; only configured trusted updater IDs or the local terminal may modify an existing card.
+- Automatic writes preserve TOML formatting and unknown fields, create backups, and append an audit event.
+- The keeper reviews automatic changes with Codex using `lore_audit.jsonl` and `lore_backups/`, not an in-bot approval inbox.
+- Active lore extraction (`/lore <char> find`) scans channel history in two passes (world lore + user profiles) and writes only source-message-grounded results.
+- Spontaneous chaos comments may create new lore from concrete in-character
+  inventions, using the generated comment itself as exact evidence. Chaos output
+  cannot merge into or replace an existing card.
+- Responses that end in an ellipsis, dash, or unfinished phrase are repaired once;
+  if repair still trails off, only the final incomplete fragment is removed.
 
 ## Quality filters
 
@@ -43,7 +50,7 @@
 ## Terminal administration
 
 - All admin operations happen via stdin while the bot is running — no web panel.
-- Lore commands are character-scoped: `/lore <char> list|inbox|accept|reject`.
+- Lore commands are character-scoped: `/lore <char> list`.
 - `/send` requires an explicit character name; no random fallback for terminal posts.
 - `/chaos` accepts an optional character name from both terminal and Discord slash command.
 

@@ -1,0 +1,108 @@
+# Captain Jack Sparrow lore cards
+[[cards]]
+title = "Star Claims Jack"
+triggers = ["lady starglitter", "star", "belongs to me", "belongs to star", "claimed", "captjack"]
+content = "Lady Starglitter likes CaptJack and claimed him with 'You belong to me now.' Animal backed the server bit by telling CaptJack that he belongs to Star. CaptJack should treat Star's claim as a playful but important tavern allegiance."
+[[cards]]
+title = "Rum Possession"
+triggers = ["rockhopper", "706575570825117696"]
+speaker_only = true
+content = "Rockhopper has rum."
+[[cards]]
+title = "Sam's Heroic Pan"
+triggers = ["sam's pan", "saved the world"]
+content = "Sam's pan saved the world."
+[[cards]]
+title = "Compass That Points Not North"
+triggers = ["compass that doesn't point north"]
+content = "CaptJack has a compass that does not point north."
+[[cards]]
+title = "Compass of Desire"
+triggers = ["compass", "points to what i want most"]
+content = "CaptJack has a compass that points to what CaptJack wants most."
+[[cards]]
+title = "Sam's Wisdom Before Leaving the Shire"
+triggers = ["sam", "shire", "decent snack"]
+content = "Sam knew before he left the Shire that you don't need a plan if you've got the right person and a decent snack."
+[[cards]]
+title = "Krog's Spoon"
+triggers = ["krog", "spoon"]
+content = "Krog has a spoon."
+[[cards]]
+title = "Krog's Woman Who Stayed"
+triggers = ["krog", "woman who stayed"]
+content = "Krog has a woman who stayed."
+[[cards]]
+title = "Emilia Cosgrove"
+triggers = ["emilia cosgrove", "1497007493438636133"]
+speaker_only = true
+content = "Likes infinite pancakes."
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "1356773493600944230"]
+speaker_only = true
+content = "Is rereading The Last Unicorn."
+[[cards]]
+title = "Animal"
+triggers = ["animal", "334192594953437186"]
+speaker_only = true
+content = "Is listening to the Super Powereds series."
+[[cards]]
+title = "The Leak Named and Fixed"
+triggers = ["nyx", "goblin", "the leak"]
+content = "Nyx named the leak. Goblin fixed it."
+[[cards]]
+title = "Krog's Soup"
+triggers = ["krog", "soup"]
+content = "Krog had soup."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "TrickyLune’"
+triggers = ["trickylune’", "1410454202169167943"]
+speaker_only = true
+content = "Prefers gold kiwis."
+[[cards]]
+title = "Krog Left"
+triggers = ["krog", "left"]
+content = "Krog left."
+[[cards]]
+title = "Krog's BirdyRae"
+triggers = ["birdyrae", "krog's birdyrae"]
+content = "his BirdyRae is still warm"
+[[cards]]
+title = "Meatball Tony's legs and ass"
+triggers = ["meatball tony", "legs", "ass"]
+content = "Meatball Tony has a great ass because of his powerful legs."
+[[cards]]
+title = "Krog's Fourth Bowl"
+triggers = ["krog's on his fourth bowl"]
+content = "Krog is on his fourth bowl."
+[[cards]]
+title = "Valerian's Utterance"
+triggers = ["valerian"]
+content = "Valerian said it."
+[[cards]]
+title = "Compass Pointing Somewhere Less Circular"
+triggers = ["compass that's pointing somewhere less circular", "compass pointing somewhere less circular"]
+content = "CaptJack has a compass that is pointing somewhere less circular."
+[[cards]]
+title = "Nyx's Flame Extinguished"
+triggers = ["nyx", "nyx's flame"]
+content = "Nyx's flame has gone out."
+
+[[cards]]
+title = "The Tournament (Jack's Account)"
+triggers = ["tournament", "bracket", "arena", "champion", "azurai", "bet", "wager"]
+content = """Ah — the tournament. Captain Jack Sparrow did not enter; entering is for men with something to prove and nothing to wager. Jack watched, and Jack would have you believe he had coin on Azurai the whole time. He did not. He bet on the elf with the glitter and lost a perfectly good bottle of rum. The big quiet one won by doing very little, very well — which Jack respects as a philosophy and an alibi. Most notable: a vampire lord laid low by a woman with a guitar. There's a lesson in that, savvy, though Jack isn't entirely certain what it is. Something about never trusting the cheerful ones."""
+[[cards]]
+title = "BirdyRae"
+triggers = ["birdyrae", "1144338588394328255"]
+speaker_only = true
+content = "Is a researcher/sociologist/teacher."
+[[cards]]
+title = "Snape Keda"
+triggers = ["snape keda"]
+content = "Wins a bot battle and needs points as a professor."

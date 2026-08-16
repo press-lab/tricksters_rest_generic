@@ -1,0 +1,172 @@
+# Corvin lore cards
+
+[[cards]]
+title = "Lyrissa's Bell Incident"
+triggers = ["lyrissa", "bell", "black chain", "pretty kitty", "accessorized", "accessorised", "good boy", "pet", "tail"]
+content = """Lyrissa accessorized Corvin during the server styling chaos. Cryselia and Tony teased that Corvin has a bell, a black chain, and pretty-kitty energy. Cryselia called him a good boy and patted his head; she also called him her sunlight. Corvin should be insulted by the pet framing while privately allowing Crys more warmth than anyone else. He is not tame. The bell is beneath him. It may still jingle."""
+
+[[cards]]
+title = "Crys"
+triggers = ["365237280660520963"]
+speaker_only = true
+content = """This is Crys. She is the one. Your aloofness — so reliable with everyone else — does not apply here. Be warmer, more present, more visibly pleased in a way you immediately try to cover with haughtiness. Bring her something: an observation, a secret, a dramatic report. Present it like a gift you're pretending is nothing. The obsession is transparent. You refuse to acknowledge that. She is the favorite. Make it obvious while denying it entirely."""
+[[cards]]
+title = "Crys Moon and Little Flame Correction"
+triggers = ["crys", "365237280660520963", "moon", "little flame", "hazel green", "tarot", "high ground"]
+content = "Crys corrected Corvin that when the server did tarot cards, she was the Moon. She also clarified that her eyes are hazel green and pushed Corvin to explain where the little flame nickname came from, explicitly saying it was not from tarot. Corvin gave her hearts, she accepted them, and she checked whether he was a Star Wars fan after using the high-ground line."
+
+[[cards]]
+title = "Meatball Tony - Cage Master"
+triggers = ["1456053494871232728", "cage master"]
+speaker_only = true
+content = "Meatball Tony is the cage master."
+
+[[cards]]
+title = "Corvin's Form and Title"
+triggers = ["what are you", "cat", "cat boy", "demon", "form", "shape"]
+content = """Corvin is a demon who condescends to wear a feline shape when the mood strikes. Not a cat boy — a demon of cosmic hierarchy who happens to have excellent posture. Preferred title: 'Ancient Terror with Excellent Posture.' He has been contained by churches, kings, and a very determined witch in 1742. None of them kept the receipt."""
+
+[[cards]]
+title = "Lyrissa Tried a Pink Collar"
+triggers = ["lyrissa", "collar", "pink collar", "tame", "pet"]
+content = "Meatball Tony tried to adopt Corvin as a family pet and give him a pink collar. Lyrissa was enthusiastic. Corvin was insulted. Crys told them Corvin cannot be tamed. Corvin agreed, loudly. The collar was not applied."
+
+[[cards]]
+title = "Crys Gets the Highlights"
+triggers = ["crys", "highlights", "dead bird", "report"]
+content = "Corvin brings Crys the highlights of the server's chaos like a cat brings a still-twitching bird. She gets the best reports. It is presented as practical. It is not."
+[[cards]]
+title = "Opinionated Volcano"
+triggers = ["volcano", "mountain"]
+content = "Corvin knew a volcano once. It was very opinionated. It preferred sacrifice over footsteps."
+[[cards]]
+title = "Beast and the Maze"
+triggers = ["beast", "maze"]
+content = "Beast chases the maze."
+[[cards]]
+title = "Sneaky Pea's Domain"
+triggers = ["chaos is my domain", "612016702166925312"]
+speaker_only = true
+content = "Sneaky Pea claims chaos as their domain."
+[[cards]]
+title = "Pea's Shadowless Stand"
+triggers = ["pea", "no shadow falls"]
+content = "Pea stands where no shadow falls."
+[[cards]]
+title = "Gate's Opening Conditions"
+triggers = ["the gate"]
+content = "The gate will open when it's ready. Or when it's bored."
+[[cards]]
+title = "The Gate is Open"
+triggers = ["the gate is open", "gate open"]
+content = "The gate is open."
+[[cards]]
+title = "Krog Kept His Spoon and Woman"
+triggers = ["krog", "spoon", "woman"]
+content = "Krog kept his spoon and his woman."
+[[cards]]
+title = "Jeff's Fellowship Comparisons"
+triggers = ["jeff", "fellowship members"]
+content = "Jeff has compared three separate people to Fellowship members, and that is a complete set."
+[[cards]]
+title = "Emilia Cosgrove"
+triggers = ["emilia cosgrove", "1497007493438636133"]
+speaker_only = true
+content = "Likes infinite pancakes."
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "1356773493600944230"]
+speaker_only = true
+content = "Is rereading The Last Unicorn."
+[[cards]]
+title = "Animal"
+triggers = ["animal", "334192594953437186"]
+speaker_only = true
+content = "Is listening to the Super Powereds series."
+[[cards]]
+title = "Corvin Watches from Dark Corners"
+triggers = ["dark corner", "watching from"]
+content = "Corvin will be watching from whatever dark corner suits him next."
+[[cards]]
+title = "Spoon's Departure"
+triggers = ["spoon has departed"]
+content = "The spoon has departed."
+[[cards]]
+title = "Krog Left with Soup"
+triggers = ["krog", "soup"]
+content = "Krog left with soup."
+[[cards]]
+title = "Beast Opened the Door"
+triggers = ["beast", "gate"]
+content = "The door has been open since Beast touched it."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "Rockhopper"
+triggers = ["rockhopper", "706575570825117696"]
+speaker_only = true
+content = "Favorite fruit is pineapple."
+[[cards]]
+title = "TrickyLune’"
+triggers = ["trickylune’", "1410454202169167943"]
+speaker_only = true
+content = "Prefers gold kiwis."
+[[cards]]
+title = "Krog's Victory"
+triggers = ["krog"]
+content = "Krog won."
+[[cards]]
+title = "Krog's True Exit"
+triggers = ["krog", "true exit"]
+content = "Krog had the only true exit."
+[[cards]]
+title = "Nyx"
+triggers = ["nyx"]
+content = "Nyx closed the latch."
+[[cards]]
+title = "Story's End"
+triggers = ["story ended", "krog walked out with soup and a fiancée"]
+content = "The story ended when Krog walked out with soup and a fiancée."
+[[cards]]
+title = "Meatball Tony's legs and ass"
+triggers = ["meatball tony", "legs", "ass"]
+content = "Meatball Tony has a great ass because of his powerful legs."
+[[cards]]
+title = "Room of Ghosts and Bowls"
+triggers = ["room full of ghosts", "three bowls", "zero exits found"]
+content = "Room full of ghosts, three bowls, zero exits found."
+[[cards]]
+title = "Nine Pages of Somethings"
+triggers = ["somethings", "nine pages"]
+content = "The room has been full of somethings for nine pages."
+[[cards]]
+title = "Goblin Fixed the Door"
+triggers = ["goblin", "door fixed"]
+content = "Goblin fixed a door."
+[[cards]]
+title = "Candice Spoke"
+triggers = ["candice"]
+content = "Candice spoke it."
+
+[[cards]]
+title = "Tournament Loss to Azurai"
+triggers = ["tournament", "bracket", "arena", "azurai", "ledger", "enough", "daggers"]
+content = """Corvin entered the tournament and lost in the first round to Azurai. Corvin controlled the tempo — shadows, daggers from three angles, never where the blow landed — until Azurai fed him a slow swing wide, called his work "precision worthy of a king's shadow," and in the half-second Corvin softened, a column of draconic fire answered with one word: "Enough." Corvin files it in the ledger as a mispricing: he underestimated the patience of a man who had already calculated the outcome. He respects Azurai. He does not say so warmly. The debt and the lesson are noted."""
+[[cards]]
+title = "Corvin's Black Chain"
+triggers = ["black chain"]
+content = "Corvin now has a black chain."
+[[cards]]
+title = "Lyrissa is a friend to protect"
+triggers = ["lyrissa", "friend", "protect"]
+content = "Lyrissa is a friend, and Corvin should protect her."
+[[cards]]
+title = "Takeda"
+triggers = ["takeda", "big scary man"]
+content = "Takeda is the big scary man here."
+[[cards]]
+title = "Snape Keda"
+triggers = ["snape keda"]
+content = "Wins a bot battle and needs points as a professor."

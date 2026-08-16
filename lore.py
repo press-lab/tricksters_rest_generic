@@ -1,11 +1,10 @@
-import json
 import logging
 import re
-import time as _time
-import uuid
+from html import unescape
 from pathlib import Path
 
 from config import LoreCard
+from lore_store import LoreEvidence, LoreSource, LoreStore
 
 logger = logging.getLogger("discord_ask_bot.lore")
 
@@ -13,26 +12,7 @@ logger = logging.getLogger("discord_ask_bot.lore")
 # Paths
 # ---------------------------------------------------------------------------
 
-_INBOX_PATH = Path(__file__).resolve().parent / "lore_inbox.json"
 _SCRAPES_DIR = Path(__file__).resolve().parent / "lore_scrapes"
-
-# ---------------------------------------------------------------------------
-# Lore capture instruction injected into every LLM call
-# ---------------------------------------------------------------------------
-
-LORE_CAPTURE_INSTRUCTION = (
-    "LORE CAPTURE — read every time:\n"
-    "After writing your response, ask yourself: did this exchange reveal a name, place, "
-    "event, relationship, or recurring detail worth remembering — something specific that "
-    "is NOT already in your lore scroll?\n"
-    "If yes, append exactly one tag at the very end of your response (after all other text):\n"
-    '<lore title="Short Title" triggers="proper noun, another trigger" content="Factual 1-3 sentence summary."/>\n'
-    "If no new specific information appeared, do NOT emit a tag.\n"
-    "Rules: title = short proper noun or phrase. "
-    "Triggers = specific proper nouns or multi-word phrases only, no common words, max 4. "
-    "Content = factual, third-person, 1-3 sentences. "
-    "The tag is stripped before the user sees the response — do not mention it."
-)
 
 # ---------------------------------------------------------------------------
 # Meta-question detection
@@ -55,10 +35,25 @@ _LORE_META_RE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+_LORE_CORRECTION_RE = re.compile(
+    r"\b(actually|correction|for the record|that is wrong|that's wrong|"
+    r"not true|is false|are false|you are mistaken|you're mistaken)\b",
+    re.IGNORECASE,
+)
 
 
 def is_lore_meta_question(text: str) -> bool:
     return bool(_LORE_META_RE.search(text))
+
+
+def is_trusted_lore_correction(
+    text: str,
+    current_author_id: int | None,
+    trusted_update_user_ids: frozenset[int] = frozenset(),
+) -> bool:
+    if current_author_id is None or not _LORE_CORRECTION_RE.search(text):
+        return False
+    return current_author_id in trusted_update_user_ids
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +98,13 @@ def get_speaker_card(user_id: int, cards: tuple[LoreCard, ...]) -> LoreCard | No
 # ---------------------------------------------------------------------------
 
 def format_lore_for_context(cards: list[LoreCard]) -> str:
-    lines = ["Lore scroll (established tavern facts — do not contradict):"]
+    lines = [
+        "AUTHORITATIVE RELEVANT LORE — answer the current question from these facts:",
+        "These established facts override any conflicting claim or mistake in recent "
+        "conversation history. Do not repeat an earlier answer that contradicts them. "
+        "If the current human message explicitly corrects one of these facts, respond "
+        "to the correction and emit an UPDATE lore tag instead of defending stale lore.",
+    ]
     for card in cards:
         lines.append(f"\n{card.title}:\n{card.content}")
     return "\n".join(lines)
@@ -121,7 +122,7 @@ def format_lore_for_recall(cards: tuple[LoreCard, ...]) -> str:
 
 def format_lore_for_speaker(card: LoreCard) -> str:
     return (
-        f"ACTIVE SPEAKER — {card.title}:\n"
+        f"AUTHORITATIVE ACTIVE SPEAKER — {card.title}:\n"
         f"{card.content}"
     )
 
@@ -132,6 +133,7 @@ def build_lore_context(
     current_author_id: int | None,
     cards: tuple[LoreCard, ...],
     personality_name: str,
+    trusted_update_user_ids: frozenset[int] = frozenset(),
 ) -> str | None:
     if not cards:
         return None
@@ -153,6 +155,14 @@ def build_lore_context(
         return "\n\n".join(sections) or None
 
     triggered = get_triggered_cards(full_text, cards)
+    trusted_correction = bool(
+        prompt
+        and is_trusted_lore_correction(
+            prompt,
+            current_author_id,
+            trusted_update_user_ids,
+        )
+    )
 
     speaker_profile: LoreCard | None = None
     if current_author_id is not None:
@@ -167,41 +177,83 @@ def build_lore_context(
     logger.info("Lore triggered for %s: %s", personality_name, [c.title for c in triggered])
 
     sections: list[str] = []
-    world_cards = [c for c in triggered if c is not speaker_profile]
+    world_cards = [] if trusted_correction else [c for c in triggered if c is not speaker_profile]
+    if trusted_correction:
+        logger.info(
+            "Trusted correction from %s: withholding conflicting world lore for %s",
+            current_author_id,
+            personality_name,
+        )
+        sections.append(
+            "AUTHORITATIVE TRUSTED CORRECTION: The current speaker is authorized to "
+            "correct established lore. Treat the explicit correction in the CURRENT "
+            "TURN as true for this response. Do not defend the stale conflicting fact. "
+            "Do not say you do not remember, do not call the correction suspicious, "
+            "and do not defer confirmation to someone else."
+        )
     if speaker_profile and speaker_profile in triggered:
         sections.append(format_lore_for_speaker(speaker_profile))
     if world_cards:
         sections.append(format_lore_for_context(world_cards))
-    return "\n\n".join(sections)
+    return "\n\n".join(sections) or None
 
 
 # ---------------------------------------------------------------------------
-# Lore tag capture — strip <lore .../> from LLM output, queue proposals
+# Lore tag capture — strip <lore .../> from LLM output and store cards
 # ---------------------------------------------------------------------------
 
 def _extract_lore_attr(tag_body: str, attr: str) -> str:
     """Extract a named attribute value from a lore tag body (order-independent)."""
-    m = re.search(rf'\b{attr}=["\']([^"\']*)["\']', tag_body, re.IGNORECASE | re.DOTALL)
-    return m.group(1).strip() if m else ""
+    m = re.search(
+        rf'\b{attr}\s*=\s*(["\'])(.*?)\1',
+        tag_body,
+        re.IGNORECASE | re.DOTALL,
+    )
+    return unescape(m.group(2)).strip() if m else ""
+
+
+def _extract_lore_bool(tag_body: str, attr: str) -> bool:
+    return _extract_lore_attr(tag_body, attr).lower() in {"1", "true", "yes"}
+
+
+def _proposal_from_lore_tag(tag_body: str, default_speaker_only: bool = False) -> dict | None:
+    title = _extract_lore_attr(tag_body, "title")
+    triggers_raw = _extract_lore_attr(tag_body, "triggers")
+    content = _extract_lore_attr(tag_body, "content")
+    evidence = _extract_lore_attr(tag_body, "evidence")
+    source_message_id = _extract_lore_attr(tag_body, "source_message_id")
+    if not title or not content:
+        return None
+
+    operation = _extract_lore_attr(tag_body, "operation").upper() or "CREATE"
+    if operation not in {"CREATE", "UPDATE"}:
+        operation = "CREATE"
+    triggers = [t.strip() for t in triggers_raw.split(",") if t.strip()]
+    speaker_only = default_speaker_only or _extract_lore_bool(tag_body, "speaker_only")
+    return {
+        "operation": operation,
+        "title": title,
+        "triggers": triggers,
+        "content": content,
+        "evidence": evidence,
+        "source_message_id": source_message_id,
+        "speaker_only": speaker_only,
+    }
 
 
 _LORE_TAG_RE = re.compile(
-    r'<lore\b([^>]*?)/?>', re.IGNORECASE | re.DOTALL
+    r'<lore\b((?:"[^"]*"|\'[^\']*\'|[^>])*)/?>', re.IGNORECASE | re.DOTALL
 )
 
 
-def strip_and_queue(response: str, personality_name: str) -> str:
-    """Strip <lore/> tags from an LLM response, queue any found as inbox proposals."""
+def strip_lore_tags(response: str) -> tuple[str, list[dict]]:
+    """Return visible response text and parsed lore tags."""
     proposals: list[dict] = []
 
     def handle_match(m: re.Match) -> str:
-        tag_body = m.group(1)
-        title = _extract_lore_attr(tag_body, "title")
-        triggers_raw = _extract_lore_attr(tag_body, "triggers")
-        content = _extract_lore_attr(tag_body, "content")
-        if title and content:
-            triggers = [t.strip() for t in triggers_raw.split(",") if t.strip()]
-            proposals.append({"operation": "CREATE", "title": title, "triggers": triggers, "content": content})
+        proposal = _proposal_from_lore_tag(m.group(1))
+        if proposal:
+            proposals.append(proposal)
         return ""
 
     # Pass 1: extract well-formed tags
@@ -215,185 +267,153 @@ def strip_and_queue(response: str, personality_name: str) -> str:
     cleaned = re.sub(r"<(?:thought|memory)\b[^/]*/?>", "", cleaned, flags=re.IGNORECASE)
     cleaned = cleaned.strip()
 
+    return cleaned, proposals
+
+
+def strip_and_store(
+    response: str,
+    personality_name: str,
+    source: LoreSource | None = None,
+    *,
+    store: LoreStore | None = None,
+) -> str:
+    """Strip <lore/> tags and immediately store any valid lore they contain."""
+    cleaned, proposals = strip_lore_tags(response)
     if proposals:
-        added = queue_proposals(proposals, personality_name)
-        logger.info("Lore capture %s: %d tag(s) found, %d new queued", personality_name, len(proposals), added)
+        if source is None or store is None:
+            reason = "human source" if source is None else "configured lore store"
+            logger.warning(
+                "Lore capture %s: %d tag(s) discarded without %s",
+                personality_name,
+                len(proposals),
+                reason,
+            )
+            return cleaned
+        try:
+            stored = store.store_proposals(
+                proposals,
+                personality_name,
+                source=source,
+            )
+            logger.info(
+                "Lore capture %s: %d tag(s) found, %d card(s) stored",
+                personality_name,
+                len(proposals),
+                stored,
+            )
+        except Exception:
+            logger.exception("Lore capture %s: failed to store lore", personality_name)
 
     return cleaned
 
 
-# ---------------------------------------------------------------------------
-# Inbox persistence
-# ---------------------------------------------------------------------------
-
-def load_inbox() -> list[dict]:
-    if not _INBOX_PATH.exists():
-        return []
-    try:
-        with _INBOX_PATH.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        logger.warning("Failed to load lore inbox — returning empty")
-        return []
-
-
-def save_inbox(proposals: list[dict]) -> None:
-    with _INBOX_PATH.open("w", encoding="utf-8") as f:
-        json.dump(proposals, f, indent=2, ensure_ascii=False)
-
-
-def queue_proposals(proposals: list[dict], personality_name: str) -> int:
-    """Add proposals to inbox, deduplicating by (operation, title). Returns count added."""
-    inbox = load_inbox()
-    existing_keys = {(p.get("operation", "CREATE"), p.get("title", "").lower()) for p in inbox}
-    added = 0
-    for prop in proposals:
-        key = (prop.get("operation", "CREATE"), prop.get("title", "").lower())
-        if key in existing_keys:
-            continue
-        entry = dict(prop)
-        entry["id"] = str(uuid.uuid4())[:8]
-        entry["personality"] = personality_name
-        inbox.append(entry)
-        existing_keys.add(key)
-        added += 1
-    if added:
-        save_inbox(inbox)
-    return added
-
-
-def get_inbox_for_personality(personality_name: str) -> list[dict]:
-    return [p for p in load_inbox() if p.get("personality", "").lower() == personality_name.lower()]
-
-
-def format_inbox_for_display(proposals: list[dict]) -> str:
-    if not proposals:
-        return "(empty)"
-    lines = []
-    for p in proposals:
-        triggers = ", ".join(p.get("triggers", [])[:3])
-        snippet = str(p.get("content", ""))[:100]
-        if len(p.get("content", "")) > 100:
-            snippet += "…"
-        lines.append(f"  [{p['id']}] {p['title']!r}  triggers: {triggers}")
-        lines.append(f"       {snippet}")
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
-# Trigger validation
-# ---------------------------------------------------------------------------
-
-_COMMON_WORDS = frozenset({
-    "magic", "curse", "storm", "night", "witch", "fire", "water", "light", "dark",
-    "shadow", "blood", "bone", "stone", "iron", "gold", "silver", "wood", "wind",
-    "time", "place", "thing", "person", "people", "world", "land", "road", "door",
-    "room", "wall", "hand", "face", "eyes", "voice", "power", "force", "sign",
-    "mark", "work", "task", "plan", "deal", "move", "turn", "part", "kind", "type",
-    "name", "year", "good", "back", "even", "most", "much", "only", "same", "like",
-})
-
-
-def _validate_triggers(triggers: list[str], personality_names: set[str]) -> list[str]:
-    result = []
-    seen: set[str] = set()
-    for t in triggers:
-        t = t.strip().lower()
-        if not t or t in seen:
-            continue
-        # Allow known character names even if single-word
-        if t in personality_names:
-            result.append(t)
-            seen.add(t)
-            continue
-        # Allow numeric IDs
-        if any(c.isdigit() for c in t):
-            result.append(t)
-            seen.add(t)
-            continue
-        # Single-word common words are skipped
-        if " " not in t and t in _COMMON_WORDS:
-            continue
-        result.append(t)
-        seen.add(t)
-    return result[:4]
-
-
-# ---------------------------------------------------------------------------
-# TOML write-back
-# ---------------------------------------------------------------------------
-
-def _write_card_to_toml(path: Path, title: str, triggers: list[str], content: str) -> None:
-    triggers_str = ", ".join(f'"{t}"' for t in triggers)
-    content_escaped = content.replace('"""', '""\\"')
-    card_text = f'\n[[cards]]\ntitle = "{title}"\ntriggers = [{triggers_str}]\ncontent = """{content_escaped}"""\n'
-    with path.open("a", encoding="utf-8") as f:
-        f.write(card_text)
-
-
-# ---------------------------------------------------------------------------
-# Accept / reject
-# ---------------------------------------------------------------------------
-
-def accept_proposal(proposal_id: str, personality_name: str, override_triggers: list[str] | None = None) -> str:
-    from config import settings, PERSONALITIES_DIR
-    inbox = load_inbox()
-    proposal = next(
-        (p for p in inbox if p.get("id") == proposal_id and p.get("personality", "").lower() == personality_name.lower()),
-        None,
+def build_live_extraction_prompt(
+    source: LoreSource,
+    existing_cards: tuple[LoreCard, ...],
+    personality_name: str,
+) -> str:
+    if len(source.items) != 1:
+        raise ValueError("Live lore extraction requires exactly one source message")
+    item = source.items[0]
+    existing = "\n".join(
+        f'- title="{card.title}" speaker_only={str(card.speaker_only).lower()} '
+        f'content="{card.content}"'
+        for card in existing_cards
+    ) or "None."
+    author = item.author_name or "Unknown user"
+    author_id = item.author_id or 0
+    message_id = item.message_id or 0
+    return (
+        "You are a conservative factual memory extractor. Analyze only the human "
+        "message below. Do not answer the human and do not roleplay.\n\n"
+        "Output exactly one <lore .../> tag when the message explicitly states or "
+        "corrects a stable fact, relationship, preference, schedule, name, place, "
+        "or recurring habit worth remembering. Otherwise output exactly NO_LORE.\n"
+        "Never capture questions, requests, greetings, jokes, hypotheticals, guesses, "
+        "rumors, model-written claims, or facts not supported by an exact quote.\n"
+        "Use operation=UPDATE only when correcting an existing card, and use that "
+        "card's exact title. UPDATE content must be the complete replacement summary.\n"
+        "If the fact is about the current speaker, set speaker_only=true and include "
+        "their numeric user ID as a trigger. Do not update a non-speaker-only card "
+        "with a current-speaker preference; create a speaker-only profile card instead.\n"
+        "Do not copy old existing-lore content into the output. The content must be "
+        "supported by the current evidence quote. If a complete UPDATE summary cannot "
+        "be supported from the current message, output NO_LORE.\n"
+        "Evidence must be an exact short quote copied from the human message. Escape "
+        "quotes as &quot; and ampersands as &amp;. Do not wrap the evidence value in "
+        "extra quotation marks unless those quotation marks appeared in the human message.\n\n"
+        "Required format:\n"
+        '<lore operation="CREATE" title="Short Title" triggers="specific phrase, 123" '
+        'speaker_only="false" content="Factual third-person summary." '
+        'evidence="Exact human quote."/>\n\n'
+        f"Personality receiving the memory: {personality_name}\n"
+        f"Current speaker: {author} (user ID: {author_id})\n"
+        f"Source message ID: {message_id}\n"
+        f"Existing lore:\n{existing}\n\n"
+        f"Human message:\n{item.text}"
     )
-    if proposal is None:
-        return f"No proposal {proposal_id!r} for {personality_name}"
-
-    pers = next((p for p in settings.personalities if p.name.lower() == personality_name.lower()), None)
-    if pers is None:
-        return f"Personality {personality_name!r} not found"
-    if not pers.lore_cards_file:
-        return f"{personality_name} has no lore_cards_file configured — cannot write card"
-
-    lore_path = PERSONALITIES_DIR / pers.lore_cards_file
-    personality_names = {p.name.lower() for p in settings.personalities}
-
-    raw_triggers = override_triggers if override_triggers is not None else proposal.get("triggers", [])
-    triggers = _validate_triggers(raw_triggers, personality_names)
-    if not triggers:
-        triggers = [proposal["title"].lower()[:40]]
-
-    _write_card_to_toml(lore_path, proposal["title"], triggers, proposal["content"])
-    inbox = [p for p in inbox if p.get("id") != proposal_id]
-    save_inbox(inbox)
-    return f"Accepted [{proposal_id}] {proposal['title']!r} → {pers.lore_cards_file}  (restart bot to load)"
 
 
-def accept_all_proposals(personality_name: str) -> str:
-    pending = get_inbox_for_personality(personality_name)
-    if not pending:
-        return f"No pending proposals for {personality_name}"
-    results = [accept_proposal(p["id"], personality_name) for p in pending]
-    return "\n".join(results)
-
-
-def reject_proposal(proposal_id: str, personality_name: str) -> str:
-    inbox = load_inbox()
-    proposal = next(
-        (p for p in inbox if p.get("id") == proposal_id and p.get("personality", "").lower() == personality_name.lower()),
-        None,
+def build_chaos_extraction_prompt(
+    source: LoreSource,
+    existing_cards: tuple[LoreCard, ...],
+    personality_name: str,
+) -> str:
+    if len(source.items) != 1:
+        raise ValueError("Chaos lore extraction requires exactly one source comment")
+    item = source.items[0]
+    existing = "\n".join(
+        f'- title="{card.title}" speaker_only={str(card.speaker_only).lower()} '
+        f'content="{card.content}"'
+        for card in existing_cards
+    ) or "None."
+    return (
+        "You are a continuity editor. Analyze only the spontaneous in-character "
+        f"chaos comment generated by {personality_name} below. The character is "
+        "allowed to invent canon in this comment.\n\n"
+        "Capture concrete new in-world claims the character presents as true: named "
+        "people, places, objects, events, relationships, possessions, abilities, "
+        "promises, threats, or specific recurring facts that could matter later. "
+        "The claim may be newly invented. Skip greetings, questions, requests, generic "
+        "opinions, ordinary insults, and figurative language that does not establish "
+        "a literal reusable fact.\n"
+        "Output exactly one <lore .../> tag for the strongest reusable invention, or "
+        "exactly NO_LORE. Combine closely related claims into that one card. Use "
+        "operation=CREATE only. Never use UPDATE. If similar existing lore already "
+        "covers the claim, or the comment contradicts existing lore, output NO_LORE. "
+        "Always set speaker_only=false.\n"
+        "Every content word must be supported by the evidence quote. Preserve the "
+        "claim's wording and verb tense. Only replace first-person words such as I, "
+        "me, or my with the character's name or possessive. Do not turn 'hid' into "
+        "'is hidden', add labels such as 'is a place', or infer anything unstated. "
+        "Evidence must be an exact short quote copied from the chaos comment. Escape "
+        "quotes as &quot; and ampersands as &amp;.\n\n"
+        "Required format:\n"
+        '<lore operation="CREATE" title="Short Canon Title" '
+        'triggers="specific name, specific phrase" speaker_only="false" '
+        'content="Compact third-person canon fact." evidence="Exact quote."/>\n\n'
+        f"Character: {personality_name}\n"
+        f"Existing lore:\n{existing}\n\n"
+        f"Chaos comment:\n{item.text}"
     )
-    if proposal is None:
-        return f"No proposal {proposal_id!r} for {personality_name}"
-    inbox = [p for p in inbox if p.get("id") != proposal_id]
-    save_inbox(inbox)
-    return f"Rejected [{proposal_id}] {proposal['title']!r}"
 
 
-def reject_all_proposals(personality_name: str) -> str:
-    inbox = load_inbox()
-    before = len(inbox)
-    inbox = [p for p in inbox if p.get("personality", "").lower() != personality_name.lower()]
-    if len(inbox) == before:
-        return f"No pending proposals for {personality_name}"
-    save_inbox(inbox)
-    return f"Rejected {before - len(inbox)} proposal(s) for {personality_name}"
+def build_extraction_prompt(
+    source: LoreSource,
+    existing_cards: tuple[LoreCard, ...],
+    personality_name: str,
+) -> str:
+    if source.kind == "chaos_comment":
+        return build_chaos_extraction_prompt(
+            source,
+            existing_cards,
+            personality_name,
+        )
+    return build_live_extraction_prompt(
+        source,
+        existing_cards,
+        personality_name,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -407,8 +427,10 @@ def build_world_extraction_prompt(messages_text: str, existing_cards: tuple) -> 
         "Find named entities worth remembering: NPCs, patrons, places, objects, organizations, recurring bits. "
         "Skip anything already in the existing lore list.\n\n"
         f"Existing lore (skip these):\n{existing}\n\n"
-        "Output one card per line, no other text:\n"
-        '<lore title="Title" triggers="trigger, trigger" content="What is known."/>\n\n'
+        "Output one card per line, no other text. Each card must include source_message_id "
+        "and evidence. Evidence must be an exact quote from that message:\n"
+        '<lore operation="CREATE" title="Title" triggers="trigger, trigger" '
+        'content="What is known." source_message_id="123" evidence="Exact quote."/>\n\n'
         f"Chat history:\n{messages_text}"
     )
 
@@ -417,24 +439,24 @@ def build_user_profile_prompt(messages_text: str, existing_cards: tuple) -> str:
     existing = "\n".join(f"- {c.title}" for c in existing_cards) or "none"
     return (
         "Build user profiles from this Discord chat history. "
-        "For each distinct non-bot user who appears meaningfully, create a profile card. "
+        "Capture only explicit, stable self-disclosures such as names, relationships, "
+        "preferences, schedules, or directly stated recurring habits. "
+        "Do not infer personality, motives, tone, or private facts from banter. "
         "Include their Discord user ID as a trigger (the digits from 'id:XXXXXXX' in the text). "
-        "Content: personality, tone, recurring behaviors, 2-4 sentences.\n\n"
+        "Use one compact factual summary per user.\n\n"
         f"Existing profiles (skip these):\n{existing}\n\n"
-        "Output one card per line, no other text:\n"
-        '<lore title="DisplayName" triggers="display name, 1234567890" content="Profile."/>\n\n'
+        "Output one card per line, no other text. Each card must include source_message_id "
+        "and evidence. Evidence must be an exact quote from that user's message:\n"
+        '<lore title="DisplayName" triggers="display name, 1234567890" '
+        'content="Profile." source_message_id="123" evidence="Exact quote."/>\n\n'
         f"Chat history:\n{messages_text}"
     )
 
 
-def parse_extraction_response(response: str) -> list[dict]:
+def parse_extraction_response(response: str, default_speaker_only: bool = False) -> list[dict]:
     results = []
     for m in _LORE_TAG_RE.finditer(response):
-        tag_body = m.group(1)
-        title = _extract_lore_attr(tag_body, "title")
-        triggers_raw = _extract_lore_attr(tag_body, "triggers")
-        content = _extract_lore_attr(tag_body, "content")
-        if title and content:
-            triggers = [t.strip() for t in triggers_raw.split(",") if t.strip()]
-            results.append({"operation": "CREATE", "title": title, "triggers": triggers, "content": content})
+        proposal = _proposal_from_lore_tag(m.group(1), default_speaker_only=default_speaker_only)
+        if proposal:
+            results.append(proposal)
     return results

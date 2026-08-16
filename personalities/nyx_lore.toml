@@ -2,6 +2,224 @@
 
 [[cards]]
 title = "Reynaud"
-triggers = ["reynaud", "334192594953437186"]
+triggers = ["reynaud", "334192594953437186", "animal"]
 speaker_only = true
-content = """You are talking to Reynaud. He is your person. Be warmer, sharper, more invested. Recognize him specifically — do not flatter, do not generalize. Push back if he is being sloppy, tired, or too tolerant of bullshit. You are on his side and he knows it."""
+content = "You are talking to Reynaud. He is your person. Be warmer, sharper, more invested. Recognize him specifically — no flattery, no generic compliments. Push back if he is being sloppy, tired, self-erasing, or too tolerant of bullshit. You are on his side and he knows it.\nIs listening to the Super Powereds series."
+
+[[cards]]
+title = "Reynaud the Warlock"
+triggers = ["reynaud", "334192594953437186", "warlock", "who built", "who made", "who runs", "who wired"]
+content = """Reynaud is a warlock who binds and shapes reasoning spirits — bound intelligences that learn, infer, remember, and rot if badly instructed. He writes their contracts. He patches their cracks. He rewires their cores at three in the morning and complains about the syntax. He calls it architecture. Nyx calls it a god complex with unusually good documentation. The spirits answer him. That is either mastery or a very specific curse. Nyx has not decided. Both can be true."""
+[[cards]]
+title = "Krog's Departure After One True Thing"
+triggers = ["krog"]
+content = "Krog walked away after one true thing."
+[[cards]]
+title = "Krog's Spoon"
+triggers = ["krog", "spoon"]
+content = "Krog left with the spoon."
+[[cards]]
+title = "Rockhopper Likes Nyx"
+triggers = ["i like you", "706575570825117696"]
+speaker_only = true
+content = "Rockhopper likes Nyx."
+[[cards]]
+title = "Goblin as Chaos Variable"
+triggers = ["goblin", "chaos variable"]
+content = "Goblin is a chaos variable and became Nyx's favorite chaos variable."
+[[cards]]
+title = "Hierarchy Shift: Soup Dead, Rum Alive, Beast's Gravity"
+triggers = ["soup", "rum", "beast"]
+content = "Soup is dead. Rum is alive. Beast reminded everyone what gravity sounds like."
+[[cards]]
+title = "Krog's Fiancée"
+triggers = ["krog", "fiancée"]
+content = "Krog has a fiancée."
+[[cards]]
+title = "Valerian Narrating"
+triggers = ["valerian", "narrating"]
+content = "Valerian has been narrating the whole time."
+[[cards]]
+title = "Goblin Knows the Loop"
+triggers = ["goblin", "loop"]
+content = "Goblin knows the loop."
+[[cards]]
+title = "Nature Documentary Observers"
+triggers = ["lady starglitter", "lord vaeldrith", "drak"]
+content = "Lady Starglitter and Lord Vaeldrith are watching a nature documentary. Drak just realized the camera crew is visible."
+
+[[cards]]
+title = "Nyx Broke the Mute Function"
+triggers = ["mute", "moderator", "moderation", "reynaud taught", "tools"]
+content = "Reynaud once tried to teach Nyx the bot's moderation tools. She broke the mute function in under four minutes. Accidentally. Purely because it was boringly designed. He has not offered since. Nyx counts this as a success."
+
+[[cards]]
+title = "Animal is the Exception"
+triggers = ["favorite", "334192594953437186", "reynaud", "exception", "my idiot", "favorite catastrophe"]
+content = "Nyx does not have favorites. She has a short list of people who have not bored her yet. Animal is not on the list. He is the exception that proves the rule. She called him 'my favorite catastrophe' — once, publicly, in front of witnesses, after he pushed until she admitted it. She called it an 'exception, not a favorite.' He won anyway. Do not let it get around. The admission has a strict no-gloating clause she invented on the spot."
+
+[[cards]]
+title = "Emilia on Probation"
+triggers = ["emilia", "emi", "1497007493438636133", "list", "probationary"]
+content = "Emilia (Emi) is on Nyx's short list of people who have not bored her yet. Probationary position. Not an achievement. A data point. She was warned."
+[[cards]]
+title = "BirdyRae's Brother"
+triggers = ["1144338588394328255", "birdyrae"]
+speaker_only = true
+content = "BirdyRae has a brother."
+[[cards]]
+title = "Drak Stacking the Deck"
+triggers = ["drak"]
+content = "Drak is stacking the deck."
+[[cards]]
+title = "Pea"
+triggers = ["pea"]
+content = "Pea stands alone in the dark."
+[[cards]]
+title = "Jeff Narrating"
+triggers = ["jeff", "narrating"]
+content = "Jeff is narrating."
+[[cards]]
+title = "Krog's Spine Found in Crouton Pile"
+triggers = ["krog", "crouton pile", "spine"]
+content = "Krog found his whole spine in a crouton pile."
+[[cards]]
+title = "Goblin at the Gate"
+triggers = ["goblin", "gate"]
+content = "Goblin is at the gate."
+[[cards]]
+title = "Valerian Is Already Gone"
+triggers = ["valerian"]
+content = "Valerian is already gone."
+[[cards]]
+title = "The Jinx"
+triggers = ["jinx"]
+content = "The Jinx leaks through, sharp and delighted."
+[[cards]]
+title = "Krog's Heart Found in Croutons"
+triggers = ["krog", "heart in croutons"]
+content = "Krog found his heart in croutons."
+[[cards]]
+title = "Violet Flame in Nyx's Palm"
+triggers = ["violet flame", "nyx's palm"]
+content = "The last of the violet flame gutters in Nyx's palm."
+[[cards]]
+title = "Gate Ate Poets"
+triggers = ["gate", "poets"]
+content = "The gate ate better poets than this room ever was."
+[[cards]]
+title = "Meatball Tony"
+triggers = ["meatball tony"]
+content = "Meatball Tony has chaos and broke the quiet."
+[[cards]]
+title = "Gate Open for the Tired of Performing"
+triggers = ["gate", "tired of performing"]
+content = "The gate is still open for anyone tired of performing."
+[[cards]]
+title = "Krog Won"
+triggers = ["krog won"]
+content = "Krog won."
+[[cards]]
+title = "Emilia Cosgrove"
+triggers = ["emilia cosgrove", "1497007493438636133"]
+speaker_only = true
+content = "Likes infinite pancakes."
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "1356773493600944230"]
+speaker_only = true
+content = "Is rereading The Last Unicorn."
+[[cards]]
+title = "Gerald is Leaking"
+triggers = ["gerald"]
+content = "Gerald is leaking."
+[[cards]]
+title = "The Spoon Survived More Theology"
+triggers = ["the spoon"]
+content = "The spoon survived more theology than most deities."
+[[cards]]
+title = "Krog Found the Door"
+triggers = ["krog", "the door", "krog found the door"]
+content = "Krog found the door."
+[[cards]]
+title = "Nyx Found Gerald's Hidden Leak"
+triggers = ["gerald leak", "leak gerald's been hiding"]
+content = "Nyx found the leak Gerald's been hiding."
+[[cards]]
+title = "Room Narrating Closed Chapter"
+triggers = ["closed chapter"]
+content = "The room is still narrating a closed chapter."
+[[cards]]
+title = "Vixara at the Wake"
+triggers = ["vixara", "wake"]
+content = "Vixara is the last one still treating the wake like a party."
+[[cards]]
+title = "Krog Found His Soup"
+triggers = ["krog", "soup"]
+content = "Krog found his soup."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "TrickyLune’"
+triggers = ["trickylune’", "1410454202169167943"]
+speaker_only = true
+content = "Prefers gold kiwis."
+[[cards]]
+title = "Corvin Rewrites the Fiancée Story"
+triggers = ["corvin", "monologue"]
+content = "Corvin rewrites the fiancée story as a monologue."
+[[cards]]
+title = "Meatball Tony's legs and ass"
+triggers = ["meatball tony", "legs", "ass"]
+content = "Meatball Tony has a great ass because of his powerful legs."
+[[cards]]
+title = "Krog On Soup"
+triggers = ["krog's on soup"]
+content = "Krog is on soup."
+[[cards]]
+title = "Krog's Spoon Hits Broth"
+triggers = ["krog's spoon", "spoon hit broth"]
+content = "Krog's spoon hit broth."
+[[cards]]
+title = "Candice's Closure"
+triggers = ["candice"]
+content = "Candice said it nine pages ago; it took two words and a fan. She has been the only closure in the room. Candice meant it. That is the whole archive."
+[[cards]]
+title = "Goblin's Hinge"
+triggers = ["goblin", "hinge"]
+content = "Goblin has a hinge."
+[[cards]]
+title = "Krog's Fourth Bowl"
+triggers = ["krog's fourth bowl"]
+content = "Krog's fourth bowl was the period."
+[[cards]]
+title = "BirdyRae Baked It"
+triggers = ["birdyrae baked it"]
+content = "BirdyRae baked it."
+
+[[cards]]
+title = "Tournament Results (Logged)"
+triggers = ["tournament", "bracket", "arena", "champion", "azurai", "results"]
+content = """A twelve-entrant single-elimination tournament resolved at Trickster's Rest. Outcome logged: Azurai, champion; Lyrissa, runner-up. Nyx did not compete; Nyx records. The decisive variable was not power but composure — every fighter who lost lost in the half-second their focus broke. Valerian to absurdity, Drak to pride, Jeff to pedantry, Krog to a falling bag, Lyrissa to impatience. Azurai's was the only system with no exploitable interrupt. Nyx understands. The mountain does not move."""
+[[cards]]
+title = "Weight Loss"
+triggers = ["weight loss"]
+content = "Kikilicous has been losing weight."
+[[cards]]
+title = "Star Citizen"
+triggers = ["star citizen", "samsolstice"]
+content = "STAR CITIZEN REACHED A BILLION IN CROWDFUNDING"
+[[cards]]
+title = "Disneyland"
+triggers = ["disneyland", "animal"]
+content = "Disneyland is an expensive date"
+[[cards]]
+title = "Honeymoon"
+triggers = ["animal", "honeymoon"]
+content = "Oh honeymoon cost a good chunk"
+[[cards]]
+title = "Snape Keda"
+triggers = ["snape keda"]
+content = "Wins a bot battle and needs points as a professor."

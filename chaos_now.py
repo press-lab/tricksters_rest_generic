@@ -1,54 +1,66 @@
-"""Trigger an immediate chaos chamber post to a specific channel via Discord REST API."""
-import asyncio
-import os
-import sys
-import httpx
-from dotenv import load_dotenv
+"""Trigger an immediate chaos post through Discord's REST API."""
 
-load_dotenv()
-TOKEN = os.environ["DISCORD_TOKEN"]
+from __future__ import annotations
+
+import asyncio
+import sys
+
+import httpx
+
+from application import create_application
+from conversation import ConversationContext, ConversationTurn
+from personality_registry import format_character_response
+
 
 CHANNEL_ID = int(sys.argv[1]) if len(sys.argv) > 1 else 1512162994765824073
 
-async def main():
-    headers = {"Authorization": f"Bot {TOKEN}"}
-    # Fetch recent messages for context
+
+async def main() -> None:
+    application = create_application()
+    token = application.settings.discord_token
+    headers = {"Authorization": f"Bot {token}"}
     async with httpx.AsyncClient() as client:
-        r = await client.get(
+        response = await client.get(
             f"https://discord.com/api/v10/channels/{CHANNEL_ID}/messages?limit=10",
             headers=headers,
         )
-        r.raise_for_status()
-        messages = r.json()
+        response.raise_for_status()
+        messages = response.json()
 
     context_lines = []
-    for m in reversed(messages):
-        author = m["author"].get("global_name") or m["author"]["username"]
-        context_lines.append(f"{author}: {m['content']}")
-    context = "\n".join(context_lines)
-
-    # Build chaos prompt inline
-    import tomllib
-    with open("bot_config.toml", "rb") as f:
-        cfg = tomllib.load(f)
-
-    chaos_prompt = cfg["chaos_chamber"]["prompt"]
-    system_prompt = cfg["personality"]["system_prompt"]
-
-    from llm import ask_llm
-    prompt = f"Recent messages:\n{context}\n\n{chaos_prompt}"
-
-    # Use a simple string context (system prompt injected via ask_llm settings)
-    response = ask_llm(prompt)
-    print(f"Chaos response: {response}")
+    for message in reversed(messages):
+        author = (
+            message["author"].get("global_name")
+            or message["author"]["username"]
+        )
+        context_lines.append(f"{author}: {message['content']}")
+    personality = application.personalities.resolve(None)
+    context = ConversationContext(
+        turns=(
+            ConversationTurn(
+                role="user",
+                content="Recent messages:\n" + "\n".join(context_lines),
+            ),
+        )
+    )
+    raw = await asyncio.to_thread(
+        application.llm.ask,
+        "Say something suitable for the configured chaos chamber.",
+        personality,
+        context,
+    )
+    visible = format_character_response(raw, personality)
+    print(f"Chaos response: {visible}")
 
     async with httpx.AsyncClient() as client:
-        r = await client.post(
+        response = await client.post(
             f"https://discord.com/api/v10/channels/{CHANNEL_ID}/messages",
             headers=headers,
-            json={"content": response},
+            json={"content": visible},
         )
-        r.raise_for_status()
-        print("Sent.")
+        response.raise_for_status()
+    print("Sent.")
 
-asyncio.run(main())
+
+if __name__ == "__main__":
+    asyncio.run(main())

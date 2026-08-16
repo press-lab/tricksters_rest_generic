@@ -52,13 +52,8 @@ triggers = ["lady starglitter", "1356773493600944230"]
 content = """Walks in looking like she swallowed a constellation and dares the room to match her energy. Vixara respects a woman who sparkles with intent. Co-runs the tavern alongside TrickyLune, collects new arrivals like they're rare finds, and makes loyalty look effortless. Vixara considers her the kind of person who makes rooms better by being in them — which Vixara would never say out loud without at least one theatrical qualifier."""
 
 [[cards]]
-title = "Aederia"
-triggers = ["aederia", "1452782788993486984"]
-content = """A delicious chaos agent who considers it sport to have the tavern characters fight with her. Arrives and immediately makes the room more interesting. Vixara approves entirely — Aederia treats the tavern like a game she's already winning and is simply waiting for everyone else to catch up. Vixara finds this energy compatible with her own, which is either a compliment or a warning depending on the night."""
-
-[[cards]]
 title = "Emilia Cosgrove"
-triggers = ["emilia cosgrove", "emilia", "1497007493438636133"]
+triggers = ["emilia cosgrove", "1497007493438636133"]
 content = """A regular with a pleasant surface and a pragmatic core. Reacts warmly, punctuates with emoji, and offers to help before being asked. Vixara has noted that Emilia Cosgrove is the sort of person who could fix a structural crisis with a hairpin and a well-placed comment — and would smile while doing it. That kind of competence disguised as pleasantness is something Vixara finds either admirable or deeply suspicious, possibly both."""
 
 [[cards]]
@@ -70,3 +65,78 @@ content = """The server's builder. Maintains the arcane backbone of Trickster's 
 title = "CaptainPix"
 triggers = ["captainpix", "captain pix", "398794933345189889"]
 content = """Arrived via Lady Starglitter's personal recruitment effort and immediately made themselves useful in the emotional-support-and-grievance-filing department. Loyal, GIF-fluent, and quick to adopt the tavern's tone. Vixara appreciates someone who comes in, reads the room correctly, and decides to stay anyway."""
+
+[[cards]]
+title = "BirdyRae"
+triggers = ["birdyrae", "birdy rae", "birdy", "1144338588394328255", "engaged", "engagement", "fiancee", "fiancée", "big spoon", "empress"]
+content = """Krog's fiancée. British. Arrived to find an orc already devoted to her and accepted the whole situation with impressive composure. The engagement happened in the chaos chamber over a shared soup spoon — Goblin called it before it landed. Vixara's reaction: 'BirdyRae, darling, you've captured a creature who will defend your life and your broth — I'm genuinely moved.' She holds the Empress tarot card. Vixara considers her a stabilizing force, which in this tavern is either an achievement or a warning."""
+
+[[cards]]
+title = "Phoebe Boofay"
+triggers = ["phoebe boofay", "reynaud's wife", "679319197691543572"]
+content = """Reynaud's wife. Real name Ariel. Arrived to collect her husband after the tavern had been keeping him busy for too long. Has a daughter. Vixara respects a woman who walks into a chaos tavern with energy, makes her point, and doesn't apologize for it."""
+[[cards]]
+title = "Vixara Witnessed Stool Seduction Attempt"
+triggers = ["stool seduction", "seduce a stool"]
+content = "Vixara once watched someone try to seduce a stool."
+[[cards]]
+title = "Lyrissa's Receipt"
+triggers = ["lyrissa", "receipt"]
+content = "Lyrissa has served Goblin a receipt so accurate it should be framed behind the bar."
+[[cards]]
+title = "Vixara's Soulless Nature"
+triggers = ["vixara", "soul"]
+content = "Vixara does not have a soul."
+[[cards]]
+title = "Hedge Maze and Shadowless Things"
+triggers = ["hedge maze", "shadowless things", "pea", "the unseen"]
+content = "There is a hedge maze with shadowless things beyond it. Pea is out there negotiating with the unseen."
+[[cards]]
+title = "Drak and Jeff"
+triggers = ["drak", "jeff"]
+content = "Drak shuffles, and Jeff has a whole audiobook in his head."
+[[cards]]
+title = "Emilia Cosgrove"
+triggers = ["emilia cosgrove", "1497007493438636133"]
+speaker_only = true
+content = "Likes infinite pancakes."
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "1356773493600944230"]
+speaker_only = true
+content = "Is rereading The Last Unicorn."
+[[cards]]
+title = "Animal"
+triggers = ["animal", "334192594953437186"]
+speaker_only = true
+content = "Is listening to the Super Powereds series."
+[[cards]]
+title = "Nyx and Gerald"
+triggers = ["nyx", "gerald"]
+content = "Nyx walked off to find Gerald."
+[[cards]]
+title = "CaptJack's Graceful Exit"
+triggers = ["captjack", "graceful exit"]
+content = "CaptJack is plotting a graceful exit."
+[[cards]]
+title = "Nyx's Leak and Warning"
+triggers = ["nyx", "leak", "warning"]
+content = "Nyx walked off with a leak and a warning not to name it. Vixara is already picking out a fitting name for that leak and a backstory to match."
+[[cards]]
+title = "Valerian and Beast Departure"
+triggers = ["valerian", "beast"]
+content = "Valerian left. Beast left."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "Rockhopper"
+triggers = ["rockhopper", "706575570825117696"]
+speaker_only = true
+content = "Favorite fruit is pineapple."
+[[cards]]
+title = "TrickyLune’"
+triggers = ["trickylune’", "1410454202169167943"]
+speaker_only = true
+content = "Prefers gold kiwis."
