@@ -13,7 +13,6 @@ except ModuleNotFoundError:
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "bot_config.toml"
 PERSONALITIES_DIR = BASE_DIR / "personalities"
-load_dotenv(BASE_DIR / ".env")
 
 
 PROVIDER_DEFAULTS = {
@@ -139,8 +138,15 @@ def optional_int(name: str) -> int | None:
     return int(value)
 
 
-def load_settings() -> Settings:
-    config = load_bot_config()
+def load_settings(
+    *,
+    base_dir: Path = BASE_DIR,
+    env_file: Path | None = None,
+) -> Settings:
+    """Load runtime configuration when called by an application entrypoint."""
+    load_dotenv(env_file or base_dir / ".env")
+    personalities_dir = base_dir / "personalities"
+    config = load_bot_config(base_dir / "bot_config.toml")
     llm_config = config.get("llm", {})
     fallback_config = llm_config.get("fallback", {})
     response_style_config = config.get("response_style", {})
@@ -186,7 +192,11 @@ def load_settings() -> Settings:
     budget_config = config.get("budget", {})
 
     global_lore_file = str(lore_config.get("global_lore_cards_file", "")).strip() or None
-    global_lore_cards = load_lore_cards(global_lore_file) if global_lore_file else ()
+    global_lore_cards = (
+        load_lore_cards(global_lore_file, personalities_dir=personalities_dir)
+        if global_lore_file
+        else ()
+    )
 
     return Settings(
         discord_token=required("DISCORD_TOKEN"),
@@ -228,7 +238,12 @@ def load_settings() -> Settings:
             "Spirit coins depleted.",
             "The ether is tapped. Come back later.",
         ]),
-        personalities=load_personalities(personality_config, response_style_config, global_lore_cards),
+        personalities=load_personalities(
+            personality_config,
+            response_style_config,
+            global_lore_cards,
+            personalities_dir=personalities_dir,
+        ),
         default_personality=personality_config.get("default", "") or None,
         response_style_min_words=int(response_style_config.get("min_words", 15)),
         response_style_max_words=int(response_style_config.get("max_words", 120)),
@@ -264,7 +279,13 @@ def load_settings() -> Settings:
     )
 
 
-def load_personalities(personality_config: dict, response_style_config: dict, global_lore_cards: tuple[LoreCard, ...] = ()) -> tuple[Personality, ...]:
+def load_personalities(
+    personality_config: dict,
+    response_style_config: dict,
+    global_lore_cards: tuple[LoreCard, ...] = (),
+    *,
+    personalities_dir: Path = PERSONALITIES_DIR,
+) -> tuple[Personality, ...]:
     global_min = int(response_style_config.get("min_words", 15))
     global_max = int(response_style_config.get("max_words", 120))
 
@@ -273,7 +294,7 @@ def load_personalities(personality_config: dict, response_style_config: dict, gl
         if not bool(char.get("enabled", True)):
             continue
         name = str(char["name"])
-        lore_file = PERSONALITIES_DIR / str(char["lore_file"])
+        lore_file = personalities_dir / str(char["lore_file"])
         if not lore_file.exists():
             raise RuntimeError(f"Personality lore file not found: {lore_file}")
         system_prompt = lore_file.read_text(encoding="utf-8").strip()
@@ -299,7 +320,11 @@ def load_personalities(personality_config: dict, response_style_config: dict, gl
 
         exhausted_messages = tuple(char.get("exhausted_messages", []))
         lore_cards_file = str(char.get("lore_cards_file", "")).strip() or None
-        lore_cards = load_lore_cards(lore_cards_file) if lore_cards_file else ()
+        lore_cards = (
+            load_lore_cards(lore_cards_file, personalities_dir=personalities_dir)
+            if lore_cards_file
+            else ()
+        )
         lore_cards = lore_cards + global_lore_cards
         hidden = bool(char.get("hidden", False))
         trigger_users = frozenset(str(u).strip() for u in char.get("trigger_users", []) if str(u).strip())
@@ -324,8 +349,12 @@ def load_personalities(personality_config: dict, response_style_config: dict, gl
     return tuple(result)
 
 
-def load_lore_cards(filename: str) -> tuple[LoreCard, ...]:
-    path = PERSONALITIES_DIR / filename
+def load_lore_cards(
+    filename: str,
+    *,
+    personalities_dir: Path = PERSONALITIES_DIR,
+) -> tuple[LoreCard, ...]:
+    path = personalities_dir / filename
     if not path.exists():
         raise RuntimeError(f"Lore cards file not found: {path}")
     with path.open("rb") as f:
@@ -342,10 +371,10 @@ def load_lore_cards(filename: str) -> tuple[LoreCard, ...]:
     )
 
 
-def load_bot_config() -> dict:
-    if not CONFIG_PATH.exists():
+def load_bot_config(config_path: Path = CONFIG_PATH) -> dict:
+    if not config_path.exists():
         return {}
-    with CONFIG_PATH.open("rb") as config_file:
+    with config_path.open("rb") as config_file:
         return tomllib.load(config_file)
 
 
@@ -394,6 +423,3 @@ def load_error_messages(error_config: dict) -> dict[str, str]:
     }
     configured_messages = error_config.get("messages", {})
     return defaults | configured_messages
-
-
-settings = load_settings()

@@ -14,8 +14,11 @@ import shutil
 import threading
 import time
 import uuid
+from typing import Callable, Protocol
 
 from tomlkit import aot, document, dumps, parse, table
+
+from config import LoreCard, Personality
 
 
 logger = logging.getLogger("discord_ask_bot.lore")
@@ -63,6 +66,19 @@ _COMMON_TRIGGERS = frozenset({
     "turn", "type", "voice", "wall", "water", "wind", "witch", "wood", "work",
     "world", "year",
 })
+
+
+class LoreRegistry(Protocol):
+    @property
+    def personalities(self) -> tuple[Personality, ...]: ...
+
+    def find(self, name: str) -> Personality | None: ...
+
+    def update_lore_cards(
+        self,
+        personality_name: str,
+        lore_cards: tuple[LoreCard, ...],
+    ) -> Personality: ...
 
 
 @dataclass(frozen=True)
@@ -370,12 +386,11 @@ def _find_matching_card(cards, proposal: dict) -> tuple[int | None, str | None]:
 def _source_can_update_existing(
     source: LoreSource | None,
     evidence: LoreEvidence | None,
-    settings,
+    trusted_update_user_ids: frozenset[int],
 ) -> bool:
     if source is not None and source.kind == "terminal":
         return True
-    trusted_ids = set(getattr(settings, "lore_trusted_update_user_ids", frozenset()))
-    return bool(evidence and evidence.author_id in trusted_ids)
+    return bool(evidence and evidence.author_id in trusted_update_user_ids)
 
 
 def _merge_content(existing: str, incoming: str) -> tuple[str | None, str]:
@@ -464,11 +479,15 @@ def _load_document(path: Path):
     return text, doc, cards
 
 
-def _backup_existing(path: Path, personality_name: str) -> Path | None:
+def _backup_existing(
+    path: Path,
+    personality_name: str,
+    backups_dir: Path = _BACKUPS_DIR,
+) -> Path | None:
     if not path.exists():
         return None
     safe_name = re.sub(r"[^a-z0-9_-]+", "_", personality_name.lower()).strip("_") or "unknown"
-    destination_dir = _BACKUPS_DIR / safe_name
+    destination_dir = backups_dir / safe_name
     destination_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     destination = destination_dir / f"{stamp}-{uuid.uuid4().hex[:8]}-{path.name}"
@@ -519,15 +538,18 @@ def _source_record(source: LoreSource | None, evidence: LoreEvidence | None) -> 
     return record
 
 
-def _append_audit_event(event: dict) -> None:
+def _append_audit_event(
+    event: dict,
+    audit_path: Path = _AUDIT_PATH,
+) -> None:
     event = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         **event,
     }
-    lock_path = _AUDIT_PATH.with_suffix(_AUDIT_PATH.suffix + ".lock")
+    lock_path = audit_path.with_suffix(audit_path.suffix + ".lock")
     with _process_file_lock(lock_path):
-        _AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with _AUDIT_PATH.open("a", encoding="utf-8", newline="\n") as handle:
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
+        with audit_path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -537,6 +559,7 @@ def _audit_rejection(
     personality_name: str,
     decision: LoreDecision,
     source: LoreSource | None,
+    audit_path: Path = _AUDIT_PATH,
 ) -> None:
     try:
         _append_audit_event({
@@ -545,7 +568,7 @@ def _audit_rejection(
             "reason": decision.reason,
             "proposal": _plain(decision.proposal),
             "source": _source_record(source, decision.evidence),
-        })
+        }, audit_path)
     except Exception:
         logger.exception("Failed to audit rejected lore for %s", personality_name)
 
@@ -603,107 +626,168 @@ def _apply_proposal(
     return "updated", before, _card_dict(card), None
 
 
-def store_proposals(
-    proposals: list[dict],
-    personality_name: str,
-    source: LoreSource | None,
-) -> int:
-    """Validate and transactionally upsert source-grounded lore proposals."""
-    from config import PERSONALITIES_DIR, load_lore_cards, settings
+class LoreStore:
+    """Persist lore and publish reloads through an explicit registry boundary."""
 
-    pers = next(
-        (item for item in settings.personalities if item.name.lower() == personality_name.lower()),
-        None,
-    )
-    if pers is None:
-        raise ValueError(f"Personality {personality_name!r} not found")
-    if not pers.lore_cards_file:
-        raise ValueError(f"{personality_name} has no lore_cards_file configured")
+    def __init__(
+        self,
+        registry: LoreRegistry,
+        *,
+        personalities_dir: Path,
+        trusted_update_user_ids: frozenset[int] = frozenset(),
+        lore_loader: Callable[[str], tuple[LoreCard, ...]],
+        audit_path: Path | None = None,
+        backups_dir: Path | None = None,
+    ) -> None:
+        self.registry = registry
+        self.personalities_dir = personalities_dir
+        self.trusted_update_user_ids = trusted_update_user_ids
+        self.lore_loader = lore_loader
+        root = personalities_dir.parent
+        self.audit_path = audit_path or root / "lore_audit.jsonl"
+        self.backups_dir = backups_dir or root / "lore_backups"
 
-    lore_path = PERSONALITIES_DIR / pers.lore_cards_file
-    lock_path = lore_path.with_suffix(lore_path.suffix + ".lock")
-    personality_names = {item.name.lower() for item in settings.personalities}
-    stored = 0
-
-    with _THREAD_LOCK, _process_file_lock(lock_path):
-        for raw_proposal in proposals:
-            decision = validate_proposal(raw_proposal, personality_name, source)
-            if not decision.accepted:
-                _audit_rejection(personality_name, decision, source)
-                logger.warning("Lore %s rejected: %s", personality_name, decision.reason)
-                continue
-
-            previous_text, doc, cards = _load_document(lore_path)
-            proposal = dict(decision.proposal)
-            proposal["triggers"] = _sanitize_triggers(
-                proposal.get("triggers", []),
-                personality_names,
-                proposal["title"],
+    def store_proposals(
+        self,
+        proposals: list[dict],
+        personality_name: str,
+        source: LoreSource | None,
+    ) -> int:
+        """Validate and transactionally upsert source-grounded proposals."""
+        personality = self.registry.find(personality_name)
+        if personality is None:
+            raise ValueError(f"Personality {personality_name!r} not found")
+        if not personality.lore_cards_file:
+            raise ValueError(
+                f"{personality_name} has no lore_cards_file configured"
             )
-            operation = proposal["operation"]
-            if operation == "UPDATE":
-                proposal["title"] = _normalize_space(proposal["title"])
 
-            result, before, after, apply_error = _apply_proposal(
-                cards,
-                proposal,
-                allow_existing_update=_source_can_update_existing(
+        lore_path = self.personalities_dir / personality.lore_cards_file
+        lock_path = lore_path.with_suffix(lore_path.suffix + ".lock")
+        personality_names = {
+            item.name.lower() for item in self.registry.personalities
+        }
+        stored = 0
+
+        with _THREAD_LOCK, _process_file_lock(lock_path):
+            for raw_proposal in proposals:
+                decision = validate_proposal(
+                    raw_proposal,
+                    personality_name,
                     source,
-                    decision.evidence,
-                    settings,
-                ),
-            )
-            if apply_error:
-                rejected = LoreDecision(False, apply_error, proposal, decision.evidence)
-                _audit_rejection(personality_name, rejected, source)
-                logger.warning("Lore %s rejected: %s", personality_name, apply_error)
-                continue
-            if result == "unchanged":
-                _append_audit_event({
-                    "status": "unchanged",
-                    "personality": personality_name,
-                    "operation": operation,
-                    "proposal": _plain(proposal),
-                    "before": before,
-                    "after": after,
-                    "source": _source_record(source, decision.evidence),
-                })
-                continue
+                )
+                if not decision.accepted:
+                    _audit_rejection(
+                        personality_name,
+                        decision,
+                        source,
+                        self.audit_path,
+                    )
+                    logger.warning(
+                        "Lore %s rejected: %s",
+                        personality_name,
+                        decision.reason,
+                    )
+                    continue
 
-            backup_path = _backup_existing(lore_path, personality_name)
-            new_text = dumps(doc)
-            try:
-                _atomic_write(lore_path, new_text)
-                reloaded = load_lore_cards(pers.lore_cards_file)
-                previous_cards = pers.lore_cards
-                object.__setattr__(pers, "lore_cards", reloaded)
+                previous_text, doc, cards = _load_document(lore_path)
+                proposal = dict(decision.proposal)
+                proposal["triggers"] = _sanitize_triggers(
+                    proposal.get("triggers", []),
+                    personality_names,
+                    proposal["title"],
+                )
+                operation = proposal["operation"]
+                if operation == "UPDATE":
+                    proposal["title"] = _normalize_space(proposal["title"])
+
+                result, before, after, apply_error = _apply_proposal(
+                    cards,
+                    proposal,
+                    allow_existing_update=_source_can_update_existing(
+                        source,
+                        decision.evidence,
+                        self.trusted_update_user_ids,
+                    ),
+                )
+                if apply_error:
+                    rejected = LoreDecision(
+                        False,
+                        apply_error,
+                        proposal,
+                        decision.evidence,
+                    )
+                    _audit_rejection(
+                        personality_name,
+                        rejected,
+                        source,
+                        self.audit_path,
+                    )
+                    logger.warning(
+                        "Lore %s rejected: %s",
+                        personality_name,
+                        apply_error,
+                    )
+                    continue
+                if result == "unchanged":
+                    _append_audit_event(
+                        {
+                            "status": "unchanged",
+                            "personality": personality_name,
+                            "operation": operation,
+                            "proposal": _plain(proposal),
+                            "before": before,
+                            "after": after,
+                            "source": _source_record(source, decision.evidence),
+                        },
+                        self.audit_path,
+                    )
+                    continue
+
+                backup_path = _backup_existing(
+                    lore_path,
+                    personality_name,
+                    self.backups_dir,
+                )
+                new_text = dumps(doc)
                 try:
-                    _append_audit_event({
-                        "status": "accepted",
-                        "personality": personality_name,
-                        "operation": operation,
-                        "result": result,
-                        "proposal": _plain(proposal),
-                        "before": before,
-                        "after": after,
-                        "backup": str(backup_path) if backup_path else None,
-                        "source": _source_record(source, decision.evidence),
-                    })
+                    _atomic_write(lore_path, new_text)
+                    reloaded = self.lore_loader(personality.lore_cards_file)
+                    _append_audit_event(
+                        {
+                            "status": "accepted",
+                            "personality": personality_name,
+                            "operation": operation,
+                            "result": result,
+                            "proposal": _plain(proposal),
+                            "before": before,
+                            "after": after,
+                            "backup": (
+                                str(backup_path) if backup_path else None
+                            ),
+                            "source": _source_record(source, decision.evidence),
+                        },
+                        self.audit_path,
+                    )
+                    self.registry.update_lore_cards(
+                        personality.name,
+                        reloaded,
+                    )
                 except Exception:
-                    object.__setattr__(pers, "lore_cards", previous_cards)
+                    _restore_text(lore_path, previous_text)
+                    logger.exception(
+                        "Lore transaction rolled back for %s",
+                        personality_name,
+                    )
                     raise
-            except Exception:
-                _restore_text(lore_path, previous_text)
-                logger.exception("Lore transaction rolled back for %s", personality_name)
-                raise
 
-            stored += 1
-            logger.info(
-                "Lore %s: %s %r in %s",
-                personality_name,
-                result,
-                after["title"] if after else proposal["title"],
-                pers.lore_cards_file,
-            )
+                stored += 1
+                logger.info(
+                    "Lore %s: %s %r in %s",
+                    personality_name,
+                    result,
+                    after["title"] if after else proposal["title"],
+                    personality.lore_cards_file,
+                )
 
-    return stored
+        return stored

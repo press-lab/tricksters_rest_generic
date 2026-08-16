@@ -4,7 +4,7 @@ from html import unescape
 from pathlib import Path
 
 from config import LoreCard
-from lore_store import LoreEvidence, LoreSource, store_proposals
+from lore_store import LoreEvidence, LoreSource, LoreStore
 
 logger = logging.getLogger("discord_ask_bot.lore")
 
@@ -46,11 +46,14 @@ def is_lore_meta_question(text: str) -> bool:
     return bool(_LORE_META_RE.search(text))
 
 
-def is_trusted_lore_correction(text: str, current_author_id: int | None) -> bool:
+def is_trusted_lore_correction(
+    text: str,
+    current_author_id: int | None,
+    trusted_update_user_ids: frozenset[int] = frozenset(),
+) -> bool:
     if current_author_id is None or not _LORE_CORRECTION_RE.search(text):
         return False
-    from config import settings
-    return current_author_id in settings.lore_trusted_update_user_ids
+    return current_author_id in trusted_update_user_ids
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +133,7 @@ def build_lore_context(
     current_author_id: int | None,
     cards: tuple[LoreCard, ...],
     personality_name: str,
+    trusted_update_user_ids: frozenset[int] = frozenset(),
 ) -> str | None:
     if not cards:
         return None
@@ -152,7 +156,12 @@ def build_lore_context(
 
     triggered = get_triggered_cards(full_text, cards)
     trusted_correction = bool(
-        prompt and is_trusted_lore_correction(prompt, current_author_id)
+        prompt
+        and is_trusted_lore_correction(
+            prompt,
+            current_author_id,
+            trusted_update_user_ids,
+        )
     )
 
     speaker_profile: LoreCard | None = None
@@ -261,15 +270,31 @@ def strip_lore_tags(response: str) -> tuple[str, list[dict]]:
     return cleaned, proposals
 
 
-def strip_and_store(response: str, personality_name: str, source: LoreSource | None = None) -> str:
+def strip_and_store(
+    response: str,
+    personality_name: str,
+    source: LoreSource | None = None,
+    *,
+    store: LoreStore | None = None,
+) -> str:
     """Strip <lore/> tags and immediately store any valid lore they contain."""
     cleaned, proposals = strip_lore_tags(response)
     if proposals:
-        if source is None:
-            logger.warning("Lore capture %s: %d tag(s) discarded without human source", personality_name, len(proposals))
+        if source is None or store is None:
+            reason = "human source" if source is None else "configured lore store"
+            logger.warning(
+                "Lore capture %s: %d tag(s) discarded without %s",
+                personality_name,
+                len(proposals),
+                reason,
+            )
             return cleaned
         try:
-            stored = store_proposals(proposals, personality_name, source=source)
+            stored = store.store_proposals(
+                proposals,
+                personality_name,
+                source=source,
+            )
             logger.info(
                 "Lore capture %s: %d tag(s) found, %d card(s) stored",
                 personality_name,

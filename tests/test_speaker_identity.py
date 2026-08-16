@@ -1,10 +1,17 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
-
-from bot import clean_message_content, get_channel_context, resolve_discord_mentions
+from conversation import (
+    ContextBuilder,
+    ContextPolicy,
+    ConversationContext,
+    HistoryMessage,
+    UserIdentity,
+    clean_message_content,
+    resolve_mentions,
+)
 from config import LoreCard, Personality, ResponseStyle
-from llm import _build_messages
+from house_point_tools import HousePointToolService
+from language_model import build_messages
 from lore import build_lore_context, get_speaker_card, get_triggered_cards
 
 
@@ -30,10 +37,28 @@ class FakeChannel:
     def __init__(self, messages, channel_id=None):
         self.messages = messages
         self.id = channel_id
+        self.channel_id = channel_id
+        self.bot_user_id = None
+        self.bot_display_name = None
 
     async def history(self, limit):
         for message in self.messages[:limit]:
             yield message
+
+    async def recent_messages(self, limit):
+        return [
+            HistoryMessage(
+                message_id=message.id,
+                author=UserIdentity(message.author.id, message.author.display_name),
+                content=message.content,
+                is_bot=message.author.bot,
+                mentions=tuple(
+                    UserIdentity(user.id, user.display_name)
+                    for user in message.mentions
+                ),
+            )
+            for message in self.messages[:limit]
+        ]
 
 
 class SpeakerLoreTests(unittest.TestCase):
@@ -111,17 +136,14 @@ class SpeakerLoreTests(unittest.TestCase):
             triggers=("engaged", "engagement"),
             content="Krog is not engaged to BirdyRae.",
         )
-        with patch(
-            "config.settings",
-            SimpleNamespace(lore_trusted_update_user_ids=frozenset({999})),
-        ):
-            context = build_lore_context(
-                full_text="Actually, Krog is engaged to BirdyRae.",
-                prompt="Actually, Krog is engaged to BirdyRae.",
-                current_author_id=999,
-                cards=(engagement,),
-                personality_name="Krog",
-            )
+        context = build_lore_context(
+            full_text="Actually, Krog is engaged to BirdyRae.",
+            prompt="Actually, Krog is engaged to BirdyRae.",
+            current_author_id=999,
+            cards=(engagement,),
+            personality_name="Krog",
+            trusted_update_user_ids=frozenset({999}),
+        )
         self.assertIn("AUTHORITATIVE TRUSTED CORRECTION", context)
         self.assertNotIn("Krog is not engaged", context)
 
@@ -149,14 +171,17 @@ class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
         )
         channel = FakeChannel([], channel_id=123)
 
-        with patch("bot.house_point_tracker", tracker):
-            context = await get_channel_context(
-                channel,
-                personality,
-                current_message_id=2,
-                current_author=FakeUser(42, "Untrusted Display Name"),
-                prompt="Which house am I in?",
-            )
+        builder = ContextBuilder(
+            ContextPolicy(True, 40, 8000, False),
+            house_points=HousePointToolService(tracker, max_change=100),
+        )
+        context = await builder.build(
+            channel,
+            personality,
+            current_message_id=2,
+            current_author=UserIdentity(42, "Untrusted Display Name"),
+            prompt="Which house am I in?",
+        )
 
         self.assertEqual("Canonical Ravenclaw", context.verified_speaker)
         self.assertIn("Canonical Ravenclaw (Discord user ID: 42)", context.static)
@@ -188,11 +213,13 @@ class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
             channel_id=1522105737071825036,
         )
 
-        context = await get_channel_context(
+        context = await ContextBuilder(
+            ContextPolicy(True, 40, 8000, False)
+        ).build(
             channel,
             personality,
             current_message_id=2,
-            current_author=chaos,
+            current_author=UserIdentity(chaos.id, chaos.display_name),
             prompt="Do you hate me?",
         )
 
@@ -211,9 +238,9 @@ class ChannelContextTests(unittest.IsolatedAsyncioTestCase):
 class PromptIdentityTests(unittest.TestCase):
     def test_target_mention_is_resolved_without_changing_author(self):
         chaos = SimpleNamespace(id=42, display_name="Chaos Cosgrove")
-        resolved = resolve_discord_mentions(
+        resolved = resolve_mentions(
             "So tell <@42> something sweet",
-            [chaos],
+            (UserIdentity(chaos.id, chaos.display_name),),
             bot_user_id=100,
         )
         self.assertEqual(
@@ -234,11 +261,10 @@ class PromptIdentityTests(unittest.TestCase):
             system_prompt="You are Kira.",
             response_style=SimpleNamespace(min_words=3, max_words=80),
         )
-        context = SimpleNamespace(
+        context = ConversationContext(
             static="AUTHORITATIVE CURRENT-TURN IDENTITY: Aederia is speaking.",
-            turns=[],
         )
-        messages = _build_messages(
+        messages = build_messages(
             "CURRENT TURN\nSpeaker: Aederia\nMessage: Kira",
             personality,
             context,
@@ -260,7 +286,7 @@ class PromptIdentityTests(unittest.TestCase):
             system_prompt="You are Nyx.",
             response_style=SimpleNamespace(min_words=3, max_words=80),
         )
-        messages = _build_messages("用中文回答", personality, None)
+        messages = build_messages("用中文回答", personality, None)
         self.assertEqual("system", messages[0]["role"])
         self.assertIn("Respond only in natural English", messages[0]["content"])
         self.assertEqual("用中文回答", messages[-1]["content"])
@@ -271,12 +297,11 @@ class PromptIdentityTests(unittest.TestCase):
             system_prompt="You are Krog.",
             response_style=SimpleNamespace(min_words=3, max_words=80),
         )
-        context = SimpleNamespace(
+        context = ConversationContext(
             static="AUTHORITATIVE CURRENT-TURN IDENTITY: Reynaud is speaking.",
             lore="AUTHORITATIVE RELEVANT LORE: Krog is engaged to BirdyRae.",
-            turns=[],
         )
-        messages = _build_messages(
+        messages = build_messages(
             "CURRENT TURN\nSpeaker: Reynaud\nMessage: are you engaged?",
             personality,
             context,
@@ -292,7 +317,7 @@ class PromptIdentityTests(unittest.TestCase):
             system_prompt="You are Krog.",
             response_style=SimpleNamespace(min_words=3, max_words=80),
         )
-        messages = _build_messages("Hello", personality, None)
+        messages = build_messages("Hello", personality, None)
         system_text = "\n".join(
             message["content"] for message in messages if message["role"] == "system"
         )

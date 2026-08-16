@@ -23,9 +23,6 @@ SCRAPES_DIR = BASE_DIR / "lore_scrapes"
 LAST_RUN_FILE = SCRAPES_DIR / "last_run.txt"
 CHANNELS = [1512162994765824073, 1513315475403178105]
 
-load_dotenv(BASE_DIR / ".env")
-
-
 def parse_cutoff(value: str) -> datetime:
     value = value.strip()
     for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%dT%H:%M:%S%z"):
@@ -49,14 +46,11 @@ def load_cutoff() -> datetime:
     return datetime.now(timezone.utc) - timedelta(hours=48)
 
 
-CUTOFF = load_cutoff()
+CUTOFF: datetime
 
-intents = discord.Intents.default()
-intents.message_content = True
-client = discord.Client(intents=intents)
+client: discord.Client
 
 
-@client.event
 async def on_ready():
     print(f"Logged in as {client.user}; cutoff {CUTOFF.isoformat()}")
     SCRAPES_DIR.mkdir(exist_ok=True)
@@ -83,4 +77,16 @@ async def on_ready():
     await client.close()
 
 
-client.run(os.environ["DISCORD_TOKEN"])
+def main() -> None:
+    global client, CUTOFF
+    load_dotenv(BASE_DIR / ".env")
+    CUTOFF = load_cutoff()
+    intents = discord.Intents.default()
+    intents.message_content = True
+    client = discord.Client(intents=intents)
+    client.event(on_ready)
+    client.run(os.environ["DISCORD_TOKEN"])
+
+
+if __name__ == "__main__":
+    main()

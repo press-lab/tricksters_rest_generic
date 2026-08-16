@@ -10,8 +10,10 @@ from unittest.mock import patch
 
 import lore
 import lore_store
-import llm
-from lore_store import LoreSource
+import language_model as llm
+from config import Personality, ResponseStyle, load_lore_cards
+from lore_store import LoreSource, LoreStore
+from personality_registry import PersonalityRegistry
 
 
 class LoreCaptureTests(unittest.TestCase):
@@ -23,24 +25,29 @@ class LoreCaptureTests(unittest.TestCase):
         self.personalities_dir.mkdir()
         self.audit_path = self.root / "lore_audit.jsonl"
         self.backups_dir = self.root / "lore_backups"
-        self.personality = SimpleNamespace(
+        self.personality = Personality(
             name="Krog",
+            system_prompt="You are Krog.",
+            exhausted_messages=(),
             lore_cards_file="krog_lore.toml",
             lore_cards=(),
+            response_style=ResponseStyle(min_words=3, max_words=80),
+            hidden=False,
+            trigger_users=frozenset(),
+            ignore_chance=0,
         )
-        self.settings = SimpleNamespace(
-            personalities=(self.personality,),
-            lore_trusted_update_user_ids=frozenset({334192594953437186}),
+        self.registry = PersonalityRegistry((self.personality,))
+        self.store = LoreStore(
+            self.registry,
+            personalities_dir=self.personalities_dir,
+            trusted_update_user_ids=frozenset({334192594953437186}),
+            lore_loader=lambda filename: load_lore_cards(
+                filename,
+                personalities_dir=self.personalities_dir,
+            ),
+            audit_path=self.audit_path,
+            backups_dir=self.backups_dir,
         )
-        self.patches = [
-            patch("config.settings", self.settings),
-            patch("config.PERSONALITIES_DIR", self.personalities_dir),
-            patch.object(lore_store, "_AUDIT_PATH", self.audit_path),
-            patch.object(lore_store, "_BACKUPS_DIR", self.backups_dir),
-        ]
-        for active_patch in self.patches:
-            active_patch.start()
-            self.addCleanup(active_patch.stop)
 
     def source(self, text: str, message_id: int = 42) -> LoreSource:
         return LoreSource.single(
@@ -102,13 +109,14 @@ class LoreCaptureTests(unittest.TestCase):
             response,
             "Krog",
             source=self.source("My favorite soup is tomato bisque."),
+            store=self.store,
         )
 
         self.assertEqual("Krog understands.", cleaned)
         self.assertEqual("Soup Preference", self.read_cards()[0]["title"])
         self.assertEqual(
             "Reynaud's favorite soup is tomato bisque.",
-            self.personality.lore_cards[0].content,
+            self.registry.find("Krog").lore_cards[0].content,
         )
         self.assertEqual("accepted", self.read_audit()[-1]["status"])
 
@@ -122,7 +130,7 @@ class LoreCaptureTests(unittest.TestCase):
         self.assertFalse((self.personalities_dir / "krog_lore.toml").exists())
 
     def test_evidence_must_be_exact_quote_from_source(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(evidence="Tomato soup is nice.")],
             "Krog",
             source=self.source("My favorite soup is tomato bisque."),
@@ -131,7 +139,7 @@ class LoreCaptureTests(unittest.TestCase):
         self.assertEqual("evidence_not_in_source", self.read_audit()[-1]["reason"])
 
     def test_evidence_wrapped_in_extra_quotes_is_normalized(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(evidence='"My favorite soup is tomato bisque."')],
             "Krog",
             source=self.source("My favorite soup is tomato bisque."),
@@ -140,7 +148,7 @@ class LoreCaptureTests(unittest.TestCase):
         self.assertEqual("Soup Preference", self.read_cards()[0]["title"])
 
     def test_unrelated_claim_is_rejected_even_with_real_quote(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(content="Reynaud owns a dragon and likes tomato bisque.")],
             "Krog",
             source=self.source("My favorite soup is tomato bisque."),
@@ -152,7 +160,7 @@ class LoreCaptureTests(unittest.TestCase):
         )
 
     def test_single_invented_detail_is_rejected(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(
                 content="Reynaud's favorite soup is poisoned tomato bisque.",
             )],
@@ -167,7 +175,7 @@ class LoreCaptureTests(unittest.TestCase):
 
     def test_speculative_evidence_is_rejected(self):
         source_text = "Maybe Krog owns a dragon. I have no idea."
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(
                 title="Krog's Dragon",
                 triggers=["krog dragon"],
@@ -181,7 +189,7 @@ class LoreCaptureTests(unittest.TestCase):
         self.assertEqual("speculative_evidence", self.read_audit()[-1]["reason"])
 
     def test_negation_mismatch_is_rejected(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(
                 title="Engagement",
                 triggers=["engaged"],
@@ -195,7 +203,7 @@ class LoreCaptureTests(unittest.TestCase):
         self.assertEqual("negation_mismatch", self.read_audit()[-1]["reason"])
 
     def test_speaker_profile_requires_exact_author_id_trigger(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(
                 title="Reynaud",
                 triggers=["reynaud"],
@@ -212,7 +220,7 @@ class LoreCaptureTests(unittest.TestCase):
         )
 
     def test_update_requires_existing_exact_title(self):
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(operation="UPDATE")],
             "Krog",
             source=self.source("My favorite soup is tomato bisque."),
@@ -238,18 +246,17 @@ class LoreCaptureTests(unittest.TestCase):
             author_id=999,
             author_name="Untrusted",
         )
-        with patch.object(self.settings, "lore_trusted_update_user_ids", frozenset()):
-            stored = lore.store_proposals(
-                [self.proposal(
-                    operation="UPDATE",
-                    title="BirdyRae Canon",
-                    triggers=["engaged", "birdyrae"],
-                    content=source_text.removeprefix("Actually, "),
-                    evidence=source_text,
-                )],
-                "Krog",
-                source=untrusted_source,
-            )
+        stored = self.store.store_proposals(
+            [self.proposal(
+                operation="UPDATE",
+                title="BirdyRae Canon",
+                triggers=["engaged", "birdyrae"],
+                content=source_text.removeprefix("Actually, "),
+                evidence=source_text,
+            )],
+            "Krog",
+            source=untrusted_source,
+        )
         self.assertEqual(0, stored)
         self.assertEqual(original, path.read_text(encoding="utf-8"))
         self.assertEqual("update_not_authorized", self.read_audit()[-1]["reason"])
@@ -264,7 +271,7 @@ class LoreCaptureTests(unittest.TestCase):
             encoding="utf-8",
         )
         source_text = "Krog is engaged to BirdyRae."
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(
                 operation="UPDATE",
                 title="BirdyRae Canon",
@@ -288,7 +295,7 @@ class LoreCaptureTests(unittest.TestCase):
             encoding="utf-8",
         )
         source_text = "BirdyRae and Krog are engaged and share the big spoon."
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [self.proposal(
                 title="BirdyRae Canon",
                 triggers=["birdyrae", "engaged", "big spoon"],
@@ -316,7 +323,7 @@ class LoreCaptureTests(unittest.TestCase):
             encoding="utf-8",
         )
         source_text = "My favorite soup is tomato bisque."
-        lore.store_proposals(
+        self.store.store_proposals(
             [self.proposal(operation="UPDATE")],
             "Krog",
             source=self.source(source_text),
@@ -334,7 +341,7 @@ class LoreCaptureTests(unittest.TestCase):
             'content = "Reynaud likes soup."\n',
             encoding="utf-8",
         )
-        lore.store_proposals(
+        self.store.store_proposals(
             [self.proposal(operation="UPDATE")],
             "Krog",
             source=self.source("My favorite soup is tomato bisque."),
@@ -359,7 +366,7 @@ class LoreCaptureTests(unittest.TestCase):
         path.write_text(original, encoding="utf-8")
         with patch.object(lore_store, "_append_audit_event", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
-                lore.store_proposals(
+                self.store.store_proposals(
                     [self.proposal(operation="UPDATE")],
                     "Krog",
                     source=self.source("My favorite soup is tomato bisque."),
@@ -392,13 +399,22 @@ class LoreCaptureTests(unittest.TestCase):
         child.communicate(timeout=3)
 
     def test_raw_extraction_respects_budget_guard(self):
+        service = llm.LLMService(
+            SimpleNamespace(
+                llm_primary_enabled=True,
+                llm_fallback_enabled=False,
+                budget_daily_limit_usd=0.5,
+                budget_hourly_limit_usd=0.1,
+            ),
+            primary_client=object(),
+        )
         with patch.object(llm.budget, "is_over_budget", return_value=(True, "daily limit")):
             with self.assertRaises(llm.BudgetExhausted):
-                llm.ask_llm_raw("extract this")
+                service.ask_raw("extract this")
 
     def test_chaos_comment_can_create_invented_canon(self):
         source_text = "I hid the Ash Key beneath the western bridge."
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [{
                 "operation": "CREATE",
                 "title": "Ash Key",
@@ -431,7 +447,7 @@ class LoreCaptureTests(unittest.TestCase):
         )
         path.write_text(original, encoding="utf-8")
         source_text = "I destroyed the Ash Key."
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [{
                 "operation": "UPDATE",
                 "title": "Ash Key",
@@ -462,7 +478,7 @@ class LoreCaptureTests(unittest.TestCase):
         )
         path.write_text(original, encoding="utf-8")
         source_text = "The Ash Key opens the drowned archive."
-        stored = lore.store_proposals(
+        stored = self.store.store_proposals(
             [{
                 "operation": "CREATE",
                 "title": "Ash Key",

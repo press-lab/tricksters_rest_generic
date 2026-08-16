@@ -15,16 +15,15 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import discord
-from dotenv import load_dotenv
-
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
-
-from config import settings
+from application import Application, create_application
 import lore as lore_module
-from lore_store import store_proposals, LoreSource, LoreEvidence
-from llm import ask_llm_raw, BudgetExhausted
+from lore_store import LoreSource, LoreEvidence
+from language_model import BudgetExhausted
+
+
+application: Application
 
 CHANNELS = [1512162994765824073, 1513315475403178105]
 BATCH_SIZE = 300  # raw output is capped separately; larger batches reduce prompt overhead
@@ -59,9 +58,7 @@ def _load_cutoff() -> datetime:
 
 CUTOFF = _load_cutoff()
 
-intents = discord.Intents.default()
-intents.message_content = True
-client = discord.Client(intents=intents)
+client: discord.Client
 
 
 def build_batch_extraction_prompt(messages_text: str) -> str:
@@ -141,7 +138,7 @@ def _extract_batch(
         except (OSError, ValueError, TypeError):
             cache_path.unlink(missing_ok=True)
     try:
-        r = ask_llm_raw(prompt)
+        r = application.llm.ask_raw(prompt)
         batch_proposals = parse_extraction_response_safe(r)
         temp_path = cache_path.with_suffix(".tmp")
         temp_path.write_text(
@@ -188,7 +185,6 @@ def extract_for_channel(message_lines: list[str], source: LoreSource) -> tuple[l
     return proposals, complete
 
 
-@client.event
 async def on_ready():
     print(f"Logged in as {client.user}; cutoff {CUTOFF.isoformat()}")
     if EXCLUDED_USER_IDS:
@@ -278,7 +274,7 @@ async def on_ready():
 
     # Fan out every channel's proposals into every personality's lore file.
     print("\n=== Storing into personalities ===")
-    for p in settings.personalities:
+    for p in application.personalities.personalities:
         if not p.lore_cards_file:
             print(f"{p.name}: SKIP (no lore_cards_file)")
             continue
@@ -287,7 +283,12 @@ async def on_ready():
             if not proposals:
                 continue
             try:
-                total += await asyncio.to_thread(store_proposals, proposals, p.name, source)
+                total += await asyncio.to_thread(
+                    application.lore_store.store_proposals,
+                    proposals,
+                    p.name,
+                    source,
+                )
             except Exception as e:
                 print(f"  {p.name} (chan {cid}) store failed: {e}")
                 all_complete = False
@@ -308,4 +309,10 @@ async def on_ready():
     await client.close()
 
 
-client.run(os.environ["DISCORD_TOKEN"])
+if __name__ == "__main__":
+    application = create_application()
+    intents = discord.Intents.default()
+    intents.message_content = True
+    client = discord.Client(intents=intents)
+    client.event(on_ready)
+    client.run(application.settings.discord_token)

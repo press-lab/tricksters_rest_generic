@@ -2,11 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
-
-import bot
 from config import load_lore_cards
 from house_points import HousePointTracker, load_roster
+from house_point_tools import HousePointToolService
 from lore import get_speaker_card, get_triggered_cards
 
 
@@ -23,6 +21,7 @@ class SnapeHouseMappingTests(unittest.TestCase):
         )
         _, self.members = load_roster(ROSTER_PATH)
         self.cards = load_lore_cards("snape_lore.toml")
+        self.service = HousePointToolService(self.tracker, max_change=100)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -30,22 +29,16 @@ class SnapeHouseMappingTests(unittest.TestCase):
     def test_shared_roster_supplies_every_verified_house_to_snape(self):
         for member in self.members.values():
             with self.subTest(user_id=member.discord_user_id, house=member.house):
-                author = SimpleNamespace(
-                    id=member.discord_user_id,
-                    display_name="Untrusted display name",
+                context = self.service.authorize(
+                    SimpleNamespace(name="Snape"),
+                    current_user_id=member.discord_user_id,
+                    current_message_id=100,
                 )
-                with patch.object(bot, "house_point_tracker", self.tracker):
-                    context = bot.attach_house_point_authority(
-                        None,
-                        SimpleNamespace(name="Snape"),
-                        current_author=author,
-                        current_message_id=100,
-                    )
 
                 self.assertEqual(member.name, context.verified_speaker)
                 self.assertIn(
                     f"Current speaker's verified house: {member.house}.",
-                    context.authority,
+                    context.prompt,
                 )
 
     def test_named_members_round_trip_to_their_discord_ids(self):
@@ -85,16 +78,14 @@ class SnapeHouseMappingTests(unittest.TestCase):
         self.assertIn("new misconduct", public_cards[0].content)
 
     def test_unknown_id_remains_unverified(self):
-        with patch.object(bot, "house_point_tracker", self.tracker):
-            context = bot.attach_house_point_authority(
-                None,
-                SimpleNamespace(name="Snape"),
-                current_author=SimpleNamespace(id=999, display_name="Slytherin"),
-                current_message_id=101,
-            )
+        context = self.service.authorize(
+            SimpleNamespace(name="Snape"),
+            current_user_id=999,
+            current_message_id=101,
+        )
 
         self.assertIsNone(context.verified_speaker)
-        self.assertIn("no verified house assignment", context.authority)
+        self.assertIn("no verified house assignment", context.prompt)
 
 
 if __name__ == "__main__":

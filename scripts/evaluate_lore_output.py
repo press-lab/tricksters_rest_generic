@@ -3,14 +3,14 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from config import LoreCard, settings
-from llm import ask_llm, ask_llm_raw
+from application import Application, create_application
+from config import LoreCard
+from conversation import ConversationContext
 from lore import (
     build_live_extraction_prompt,
     is_trusted_lore_correction,
@@ -70,12 +70,10 @@ CASES = (
 )
 
 
-def evaluate_case(case: Case) -> dict:
-    personality = next(
-        personality
-        for personality in settings.personalities
-        if personality.name.lower() == "krog"
-    )
+def evaluate_case(case: Case, application: Application) -> dict:
+    personality = application.personalities.find("Krog")
+    if personality is None:
+        raise RuntimeError("Krog is not configured")
     source = LoreSource.single(
         "discord_message",
         case.message,
@@ -88,6 +86,7 @@ def evaluate_case(case: Case) -> dict:
     trusted_correction = is_trusted_lore_correction(
         case.message,
         334192594953437186,
+        application.settings.lore_trusted_update_user_ids,
     )
     if trusted_correction:
         lore_context = (
@@ -102,20 +101,19 @@ def evaluate_case(case: Case) -> dict:
             "current human explicitly corrects one, in which case emit UPDATE:\n"
             f"{case.existing_lore}"
         )
-    context = SimpleNamespace(
+    context = ConversationContext(
         static=(
             "AUTHORITATIVE CURRENT-TURN IDENTITY: Reynaud is speaking. "
             "Discord user ID: 334192594953437186."
         ),
         lore=lore_context,
-        turns=[],
     )
     prompt = (
         "CURRENT TURN\n"
         "Speaker: Reynaud (Discord user ID: 334192594953437186)\n"
         f"Message: {case.message}"
     )
-    visible_response = ask_llm(prompt, personality, context)
+    visible_response = application.llm.ask(prompt, personality, context)
     extraction_cards = personality.lore_cards
     if case.name == "explicit relationship":
         extraction_cards = ()
@@ -127,7 +125,7 @@ def evaluate_case(case: Case) -> dict:
                 content="Krog is not engaged.",
             ),
         )
-    extraction_response = ask_llm_raw(
+    extraction_response = application.llm.ask_raw(
         build_live_extraction_prompt(
             source,
             extraction_cards,
@@ -186,7 +184,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    results = [evaluate_case(case) for case in CASES]
+    application = create_application()
+    results = [evaluate_case(case, application) for case in CASES]
     passed = sum(1 for result in results if result["passed"])
     score = passed / len(results)
     report = {

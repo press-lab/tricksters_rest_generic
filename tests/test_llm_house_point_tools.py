@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import llm
+import language_model as llm
 
 
 class LlmHousePointToolTests(unittest.TestCase):
@@ -33,12 +33,22 @@ class LlmHousePointToolTests(unittest.TestCase):
             "description": "Change points",
             "input_schema": {"type": "object"},
         }
-        fake_settings = SimpleNamespace(llm_api_format="anthropic")
-        with (
-            patch.object(llm, "settings", fake_settings),
-            patch.object(llm, "_create_completion", side_effect=[first, second]),
+        fake_settings = SimpleNamespace(
+            llm_primary_enabled=True,
+            llm_api_format="anthropic",
+            llm_fallback_enabled=False,
+        )
+        service = llm.LLMService(fake_settings, primary_client=object())
+        with patch.object(
+            service,
+            "_create_completion",
+            side_effect=[first, second],
         ):
-            response = llm._run_agent([{"role": "user", "content": "hello"}], [tool], execute)
+            response = service._run_agent(
+                [{"role": "user", "content": "hello"}],
+                [tool],
+                execute,
+            )
 
         self.assertEqual("Seven points to Goober.", response)
         self.assertEqual("change_house_points", calls[0][0])
