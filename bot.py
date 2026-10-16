@@ -232,6 +232,12 @@ async def ask(interaction: discord.Interaction, prompt: str) -> None:
         return
 
     logger.info("/ask from %s: %s", interaction.user, prompt)
+    deterministic_response = get_deterministic_response(prompt)
+    if deterministic_response:
+        logger.info("Using deterministic response for /ask prompt: %s", prompt)
+        await interaction.response.send_message(deterministic_response)
+        return
+
     personality, prompt = require_personality_from_prompt(prompt)
     if personality is None:
         await interaction.response.send_message(get_no_name_message(), ephemeral=False)
@@ -347,6 +353,16 @@ async def on_message(message: discord.Message) -> None:
         return
 
     prompt = clean_mention_prompt(message.content)
+    deterministic_response = get_deterministic_response(prompt)
+    if deterministic_response:
+        logger.info("Using deterministic response for mention prompt: %s", prompt)
+        await message.channel.send(
+            deterministic_response,
+            reference=message,
+            allowed_mentions=USER_ALLOWED_MENTIONS,
+        )
+        return
+
     personality, prompt = require_personality_from_prompt(prompt)
 
     # Fetch reply reference early — needed to infer personality from a replied-to bot message
@@ -547,11 +563,6 @@ async def get_response(
     current_author: discord.abc.User | None = None,
     lore_source: lore_module.LoreSource | None = None,
 ) -> str:
-    deterministic_response = get_deterministic_response(prompt)
-    if deterministic_response:
-        logger.info("Using deterministic response for prompt: %s", prompt)
-        return deterministic_response
-
     ctx = await get_channel_context(
         channel,
         personality,
@@ -1227,7 +1238,7 @@ async def handle_terminal_command(command: str) -> None:
 
 
 def handle_global_terminal_command(command: str) -> bool:
-    from llm import get_primary_enabled, llm_status, set_primary_enabled
+    from llm import llm_status, set_primary_enabled
     import budget as budget_module
     from config import settings as s
 

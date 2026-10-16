@@ -59,6 +59,25 @@ class ResponseCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("Civilized.", response)
 
 
+class CharacterResponseRoutingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_character_help_prompt_reaches_character_pipeline(self):
+        personality = SimpleNamespace(
+            name="Nyx",
+            response_style=SimpleNamespace(min_words=3, max_words=80),
+        )
+        with (
+            patch.object(bot, "get_channel_context", new=AsyncMock(return_value=None)),
+            patch.object(
+                bot,
+                "generate_clean_llm_response",
+                new=AsyncMock(return_value="I'm here. What happened?"),
+            ),
+        ):
+            response = await bot.get_response("help", personality)
+
+        self.assertEqual("I'm here. What happened?", response)
+
+
 class ChaosLoreWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_chaos_response_is_sent_to_chaos_lore_extractor(self):
         personality = SimpleNamespace(

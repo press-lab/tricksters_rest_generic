@@ -1,5 +1,3 @@
-import re
-
 from config import settings
 
 
@@ -7,7 +5,7 @@ def get_deterministic_response(prompt: str) -> str | None:
     if not settings.deterministic_enabled:
         return None
 
-    normalized_prompt = prompt.strip().lower()
+    normalized_prompt = " ".join(prompt.lower().split())
     if not normalized_prompt:
         return None
 
@@ -15,7 +13,7 @@ def get_deterministic_response(prompt: str) -> str | None:
         patterns = response.get("patterns", [])
         reply = response.get("response", "")
         if reply and any(
-            re.search(rf"\b{re.escape(pattern.lower())}\b", normalized_prompt)
+            normalized_prompt == " ".join(str(pattern).lower().split())
             for pattern in patterns
         ):
             return reply

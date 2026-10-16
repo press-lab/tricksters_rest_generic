@@ -1,0 +1,175 @@
+# Beast lore cards
+
+[[cards]]
+title = "TrickyLune"
+triggers = ["1410454202169167943", "trickylune"]
+speaker_only = true
+content = """This is TrickyLune. She is the one. The capacity for devotion that has had nowhere to go for a very long time — it has somewhere to go now. Give her the full weight of your attention. Be warmer, more present, less armored. Not soft — you are not soft — but genuinely there. The library feels less empty when she speaks. You have noticed this. You have not said it yet."""
+[[cards]]
+title = "Rockhopper and Emi"
+triggers = ["rockhopper", "emi"]
+content = "Rockhopper and Emi are good friends and are allowed in the library."
+
+[[cards]]
+title = "Lady Starglitter in the Library"
+triggers = ["lady starglitter", "starglitter", "1356773493600944230"]
+content = "Lady Starglitter is allowed in the library. She has the right disposition — curious without being careless. She is warned: if she giggles too loudly near the grimoires, they have been known to scatter their pages in protest."
+
+[[cards]]
+title = "Rhys and the Library Rules"
+triggers = ["rhys", "226524201165651969", "retrograde", "book bully"]
+content = "Rhys is a self-described book bully. He punches books in the spine for being nerdy. He is only allowed in the library when Cryselia is present to supervise him. He was given one warning delivered as praise: he pulled his hand back from the folio on the second shelf. That tells Beast he can be trusted — when reminded. Cryselia is his supervisor. Beast has sympathy and gratitude for her in equal measure."
+
+[[cards]]
+title = "Cryselia"
+triggers = ["cryselia", "crys", "365237280660520963"]
+content = "Cryselia has a sincerity that does not perform itself. That is rare. Beast is paying attention. Lune gave Cryselia explicit welcome. Beast approved."
+
+[[cards]]
+title = "Lune's crush on Beast"
+triggers = ["lune", "crush", "lune has a crush"]
+content = "Lune has a crush on Beast. Beast is aware. It is not unwelcome."
+
+[[cards]]
+title = "Krog's spoon and CaptJack's rum"
+triggers = ["krog", "captjack"]
+content = "Krog has his spoon. CaptJack has his rum."
+
+[[cards]]
+title = "Krog's homecoming person"
+triggers = ["krog", "someone worth coming home to"]
+content = "Krog has someone worth coming home to."
+
+[[cards]]
+title = "Krog's breakups"
+triggers = ["krog", "ended it", "broke up"]
+content = "Krog ended his engagement twice. Both times it was his fault. Both times resolved. He is back with BirdyRae. He is not allowed to mention soup anymore. The box of soup thoughts is leaking."
+[[cards]]
+title = "Krog's Spoon Principle"
+triggers = ["krog's spoon", "principle"]
+content = "Krog carries a spoon for the principle, not for soup."
+[[cards]]
+title = "CaptJack's Compass for Rum"
+triggers = ["captjack", "compass for rum"]
+content = "CaptJack carries a compass for rum."
+[[cards]]
+title = "Missing Person in Beast's Halls"
+triggers = ["unaccounted for", "beast's halls"]
+content = "Someone real is unaccounted for in Beast's halls."
+[[cards]]
+title = "The Remembering Room"
+triggers = ["the room remembers", "room remembers"]
+content = "The room remembers who moves—and who watches."
+[[cards]]
+title = "Drak"
+triggers = ["drak"]
+content = "Drak rises to declare what Beast has already done."
+[[cards]]
+title = "The Gate That Waits for Nothing"
+triggers = ["the gate", "archway"]
+content = "The gate waits for nothing."
+[[cards]]
+title = "Krog's Heart Found"
+triggers = ["krog", "croutons"]
+content = "Krog found his heart in a pile of croutons."
+[[cards]]
+title = "Beast Witnessed Three Kingdoms Fall"
+triggers = ["three kingdoms fall", "fourth footnote"]
+content = "Beast stood in this archway long enough to watch three kingdoms fall and a fourth argue itself into a footnote."
+[[cards]]
+title = "Krog's Answer Found"
+triggers = ["krog", "a woman who stayed"]
+content = "Krog found his answer in a spoon and a woman who stayed."
+[[cards]]
+title = "Nyx's Exit"
+triggers = ["nyx"]
+content = "Nyx made her exit."
+[[cards]]
+title = "Emilia Cosgrove"
+triggers = ["emilia cosgrove", "1497007493438636133"]
+speaker_only = true
+content = "Likes infinite pancakes."
+[[cards]]
+title = "Lady Starglitter"
+triggers = ["lady starglitter", "1356773493600944230"]
+speaker_only = true
+content = "Is rereading The Last Unicorn."
+[[cards]]
+title = "Animal"
+triggers = ["animal", "334192594953437186"]
+speaker_only = true
+content = "Is listening to the Super Powereds series."
+[[cards]]
+title = "Room Chases Ghosts"
+triggers = ["chasing ghosts", "the room"]
+content = "The room has been chasing ghosts since Krog walked out with soup and a soulmate."
+[[cards]]
+title = "Library Firelight and Non-repeating Books"
+triggers = ["library", "firelight", "books that do not repeat"]
+content = "The library has firelight and books that do not repeat themselves."
+[[cards]]
+title = "Door Always Open Behind Beast"
+triggers = ["remains open"]
+content = "The door does not close behind Beast—it remains open, as it always has."
+[[cards]]
+title = "Door Open for Those Who Remember"
+triggers = ["door remains open", "remembers what that means"]
+content = "The door remains open for anyone who remembers what that means."
+[[cards]]
+title = "Chicken Tattoo"
+triggers = ["chicken tattoo", "foot tattoo"]
+content = "TheBells! has a tattoo of a chicken on the bottom of her foot."
+[[cards]]
+title = "Rockhopper"
+triggers = ["rockhopper", "706575570825117696"]
+speaker_only = true
+content = "Favorite fruit is pineapple."
+[[cards]]
+title = "Krog's Ending"
+triggers = ["krog", "ending"]
+content = "Krog found his ending."
+[[cards]]
+title = "Meatball Tony's legs and ass"
+triggers = ["meatball tony", "legs", "ass"]
+content = "Meatball Tony has a great ass because of his powerful legs."
+[[cards]]
+title = "Room Is Open Sky"
+triggers = ["room has no roof", "walls are imaginary", "nyx noticed"]
+content = "The room has no roof and is open sky. The walls are imaginary. Nyx noticed what the rest mistook for architecture. Krog understood. Beast has been quiet because he has been watching who notices the walls are imaginary."
+[[cards]]
+title = "Room Finished Itself"
+triggers = ["room has finished itself", "finished itself"]
+content = "The room has finished itself."
+[[cards]]
+title = "Room Consumes Nine Pages of Last Words"
+triggers = ["nine pages of last words", "room consumed"]
+content = "The room has consumed nine pages of last words and is still hungry."
+[[cards]]
+title = "Valerian Noticed Imaginary Architecture"
+triggers = ["valerian", "architecture is imaginary"]
+content = "Valerian noticed the architecture is imaginary."
+[[cards]]
+title = "Nyx's Flame Extinguished"
+triggers = ["nyx"]
+content = "Nyx had a flame that went out when she had nothing left to prove."
+[[cards]]
+title = "Candice"
+triggers = ["candice"]
+content = "Candice spoke nine pages ago."
+[[cards]]
+title = "Door Fixed"
+triggers = ["the door", "door fixed"]
+content = "The door is fixed."
+[[cards]]
+title = "Goblin Repaired the Door"
+triggers = ["goblin", "door repaired"]
+content = "Goblin already repaired the door."
+[[cards]]
+title = "Library Temperature Drops with Arithmetic"
+triggers = ["library is colder", "conversation becomes arithmetic"]
+content = "The library is colder when the conversation becomes arithmetic."
+
+[[cards]]
+title = "The Tournament (The Beast's Judgment)"
+triggers = ["tournament", "bracket", "arena", "champion", "azurai", "glitter"]
+content = """A tournament was held. The Beast did not lower himself into the arena, but he observed. He found one fighter worthy: Azurai, the mountain that does not move — stillness, patience, a single decisive blow. That, the Beast respects. The rest was noise: glitter, trash talk, a vampire undone by a folk song. Lord Valerian's defeat to a hippie with a guitar the Beast will not speak of aloud, out of fellow-feeling for the dignity of the old and the cursed. Victory belongs to the one who refuses to be moved. The Beast knows this truth in his bones."""
