@@ -1,0 +1,250 @@
+"""The Visitor: a character spends the day in the channel with a secret.
+
+The visitor secretly loves one thing. Anyone who brings it up in chat gets a gift (🎁);
+the first person to do so gets a speech. Clues come out every few hours, the visitor
+chimes in now and then, and it leaves at close with a recap.
+"""
+from __future__ import annotations
+
+import random
+import re
+from datetime import datetime
+
+from event_formats import Event, Format, Incoming, Outcome, Panel, clean_line, clean_list, due_count, trim_profile
+
+CLUE_INTERVAL_SECONDS = 3 * 3600
+MAX_UNPROMPTED_TALKS = 4
+TALK_AFTER_MESSAGES = 8
+TALK_COOLDOWN_SECONDS = 20 * 60
+SIGNATURE_REACT_EVERY = 7
+GIFT = "🎁"
+COLOR = 0x0CA678
+_RECENT_SECRETS_AVOIDED = 10
+
+_NOISE = re.compile(r"<(?:@[!&]?|#)\d+>|<a?:\w+:\d+>|https?://\S+")
+_WORD_OK = re.compile(r"^[a-z][a-z'\- ]{2,24}$")
+_EMOJI = re.compile(r"^[\U0001F000-\U0001FAFF☀-➿⬀-⯿️‍]{1,8}$")
+_STOPWORDS = frozenset(
+    "the and you are was for with that this have not but what all can her his they our out get got "
+    "just like now yes yeah lol okay one two day today time good bad new old big hello thanks"
+    .split()
+)
+
+FALLBACK_SECRETS: tuple[dict, ...] = (
+    {"secret": "boats", "emoji": "⛵",
+     "secret_words": ["boat", "boats", "ship", "ships", "sail", "sailing", "anchor", "harbor", "canoe", "kayak"],
+     "clues": ["Keeps glancing at the window like they're checking the tide.",
+               "Was caught humming a sea shanty under their breath.",
+               "Asked twice where the nearest dock is."]},
+    {"secret": "cheese", "emoji": "🧀",
+     "secret_words": ["cheese", "cheddar", "brie", "gouda", "parmesan", "mozzarella", "fondue", "cheesy"],
+     "clues": ["Their pockets smell faintly... sharp.",
+               "Sighed dreamily when someone said 'aged'.",
+               "Is carrying a tiny wheel-shaped something wrapped in wax."]},
+    {"secret": "the moon", "emoji": "🌙",
+     "secret_words": ["moon", "moons", "lunar", "crescent", "eclipse", "werewolf", "moonlight", "tides"],
+     "clues": ["Keeps asking what time it gets dark.",
+               "Drew a circle on the table, then half of it.",
+               "Howled very quietly when they thought nobody was looking."]},
+    {"secret": "cats", "emoji": "🐈",
+     "secret_words": ["cat", "cats", "kitten", "kittens", "kitty", "meow", "purr", "feline"],
+     "clues": ["There's fur on their sleeve. Orange fur.",
+               "Knocked a cup off the table, slowly, while making eye contact.",
+               "Perked up at the sound of a can opening."]},
+    {"secret": "rain", "emoji": "🌧️",
+     "secret_words": ["rain", "rainy", "storm", "storms", "thunder", "umbrella", "puddle", "puddles", "drizzle"],
+     "clues": ["Looks disappointed every time they check the sky.",
+               "Is wearing boots. Indoors.",
+               "Flinched happily at a loud noise and said 'was that—? no.'"]},
+    {"secret": "music", "emoji": "🎶",
+     "secret_words": ["song", "songs", "sing", "singing", "guitar", "piano", "drums", "music", "melody", "band"],
+     "clues": ["Taps out a rhythm on everything they touch.",
+               "Is mouthing words to something only they can hear.",
+               "Has a pick tucked behind their ear."]},
+    {"secret": "baking", "emoji": "🥐",
+     "secret_words": ["bake", "baking", "bread", "cake", "cakes", "cookie", "cookies", "pie", "oven", "pastry"],
+     "clues": ["There's flour on their elbow.",
+               "Sniffed the air and said 'not quite done' to nobody.",
+               "Keeps checking an invisible timer."]},
+    {"secret": "old maps", "emoji": "🗺️",
+     "secret_words": ["map", "maps", "treasure", "compass", "atlas", "explore", "exploring", "island", "islands"],
+     "clues": ["Keeps turning around to figure out which way is north.",
+               "Has a rolled-up paper sticking out of their coat.",
+               "Muttered 'X marks...' and then stopped."]},
+)
+FALLBACK_GIFTS = (
+    "a bent silver spoon", "a jar of fireflies", "a map with one island missing", "a lucky button",
+    "half a sandwich", "a tiny brass key", "a feather that's warm to the touch", "a marble with a storm inside",
+)
+FALLBACK_LINES = {
+    "arrival": "Hello, hello. Just passing through. Don't mind me.",
+    "mood": "just passing through",
+    "found_line": "Oh! You get it. Nobody ever gets it. Here, take this.",
+    "farewell": "That's my cue. Thanks for having me.",
+}
+
+
+def secret_pattern(words: list[str], loose: bool = False) -> re.Pattern:
+    """loose=True also catches longer words built on a secret word, for checking clues."""
+    alternatives = sorted({re.escape(w.lower()) for w in words}, key=len, reverse=True)
+    suffix = r"\w*" if loose else r"(?:s|es|d|ed|ing)?\b"
+    return re.compile(r"\b(?:" + "|".join(alternatives) + r")" + suffix, re.I)
+
+
+class Visitor(Format):
+    name = "visitor"
+    label = "The Visitor"
+
+    def engagement(self, ev: Event) -> int:
+        return len(ev.state.get("finders", {})) + ev.state.get("talks", 0)
+
+    def make_script(self, host: str, rng: random.Random, recent_scripts: list[dict], prep: dict | None = None) -> dict:
+        recent = {s.get("secret") for s in recent_scripts[:_RECENT_SECRETS_AVOIDED]}
+        choices = [s for s in FALLBACK_SECRETS if s["secret"] not in recent] or list(FALLBACK_SECRETS)
+        secret = rng.choice(choices)
+        gifts = list(FALLBACK_GIFTS)
+        rng.shuffle(gifts)
+        return {**FALLBACK_LINES, **secret, "gifts": gifts[:6]}
+
+    def ai_prompt(self, host: str, profile: str, script: dict, recent_scripts: list[dict]) -> str:
+        recent = [s["secret"] for s in recent_scripts[:_RECENT_SECRETS_AVOIDED] if s.get("secret")]
+        avoid = f"Don't reuse these recent secrets: {', '.join(recent)}.\n" if recent else ""
+        return (
+            f"You're writing today's script for a Discord game called The Visitor. {host} visits the channel "
+            "for one day and leaves at midnight.\n\n"
+            f"Character profile (for voice only):\n{trim_profile(profile)}\n\n"
+            f"{host} secretly loves one specific thing. Players win gifts by bringing it up in chat without "
+            f"being told what it is. Pick something specific and fun that suits {host} and that people could "
+            "plausibly mention in casual chat.\n"
+            f"{avoid}"
+            "Reply with only a JSON object with these keys:\n"
+            '"secret": the thing, 1-3 words.\n'
+            '"secret_words": 8-12 lowercase single words that count as mentioning it. Avoid common everyday words.\n'
+            f'"clues": 3 hints from vague to obvious, written as observations of {host}\'s behavior. '
+            "Never use the secret or any secret word.\n"
+            f'"gifts": 6 odd little items {host} would hand out.\n'
+            f'"arrival": what {host} says when arriving, 1-2 sentences in voice. Don\'t reveal the secret.\n'
+            f'"mood": a status line about {host} today, under 40 characters.\n'
+            f'"found_line": what {host} says to the first person who mentions it, 1-2 sentences.\n'
+            f'"farewell": what {host} says when leaving, 1 sentence.\n'
+            f'"emoji": one emoji for {host} today.'
+        )
+
+    def apply_ai(self, script: dict, data: dict) -> dict:
+        words = []
+        for word in clean_list(data.get("secret_words"), 24, 3, 15):
+            word = word.lower()
+            if _WORD_OK.match(word) and word not in _STOPWORDS:
+                words.append(word)
+        if len(words) < 3:
+            raise ValueError("not enough usable secret words")
+        pattern = secret_pattern(words, loose=True)
+        clues =[c for c in clean_list(data.get("clues"), 200, 3, 6) if not pattern.search(c)]
+        if len(clues) < 3:
+            raise ValueError("clues give away the secret")
+        emoji = data.get("emoji")
+        return {
+            "secret": clean_line(data.get("secret"), 40),
+            "secret_words": words,
+            "clues": clues[:3],
+            "gifts": clean_list(data.get("gifts"), 60, 3, 8),
+            "arrival": clean_line(data.get("arrival"), 300),
+            "mood": clean_line(data.get("mood"), 60),
+            "found_line": clean_line(data.get("found_line"), 300),
+            "farewell": clean_line(data.get("farewell"), 300),
+            "emoji": emoji.strip() if isinstance(emoji, str) and _EMOJI.match(emoji.strip()) else script["emoji"],
+        }
+
+    def initial_state(self, script: dict, now: float) -> dict:
+        return {
+            "started": now, "clues_shown": 0, "finders": {}, "first": None,
+            "messages": 0, "since_talk": 0, "last_talk": now, "talks": 0,
+        }
+
+    def opening(self, ev: Event) -> str:
+        return ev.script["arrival"]
+
+    def on_message(self, ev: Event, msg: Incoming) -> Outcome:
+        state, script = ev.state, ev.script
+        state["messages"] += 1
+        state["since_talk"] += 1
+        uid = str(msg.author_id)
+        text = _NOISE.sub(" ", msg.content)
+        if uid not in state["finders"] and secret_pattern(script["secret_words"]).search(text):
+            gifts = script["gifts"]
+            gift = gifts[len(state["finders"]) % len(gifts)]
+            state["finders"][uid] = {"name": msg.author_name, "gift": gift}
+            if state["first"] is None:
+                state["first"] = uid
+                return Outcome(changed=True, react=GIFT, reply=True,
+                               say=f"{script['found_line']} *(hands {msg.author_name} {gift})*")
+            return Outcome(changed=True, react=GIFT)
+        if (
+            state["talks"] < MAX_UNPROMPTED_TALKS
+            and state["since_talk"] >= TALK_AFTER_MESSAGES
+            and msg.at - state["last_talk"] >= TALK_COOLDOWN_SECONDS
+        ):
+            state["talks"] += 1
+            state["since_talk"] = 0
+            state["last_talk"] = msg.at
+            return Outcome(changed=True, improvise=(
+                "You're visiting this channel today. Chime in on the conversation naturally and briefly, "
+                "in character. Don't reveal your secret."
+            ))
+        if state["messages"] % SIGNATURE_REACT_EVERY == 0:
+            return Outcome(changed=True, react=script["emoji"])
+        return Outcome(changed=True)
+
+    def on_tick(self, ev: Event, now: datetime) -> Outcome:
+        state, clues = ev.state, ev.script["clues"]
+        due = due_count(state["started"], now, CLUE_INTERVAL_SECONDS, len(clues))
+        if state["clues_shown"] >= due:
+            return Outcome()
+        state["clues_shown"] += 1
+        clue = clues[state["clues_shown"] - 1]
+        return Outcome(changed=True, announce=f"🔍 **Clue {state['clues_shown']}/{len(clues)}:** {clue}")
+
+    def character_context(self, ev: Event, character: str) -> str:
+        script = ev.script
+        if character != ev.host:
+            return f"TODAY IN THIS CHANNEL: {ev.host} is visiting for the day."
+        return (
+            "TODAY IN THIS CHANNEL: you're a visitor here for one day, and you leave at midnight. "
+            f"Your mood: {script['mood']}. You secretly love {script['secret']}. Never name it or hint at it "
+            "directly; if someone brings it up, light up and be delighted. "
+            f"You're carrying odd little gifts: {', '.join(script['gifts'])}."
+        )
+
+    def panel(self, ev: Event) -> Panel:
+        script, state = ev.script, ev.state
+        description = (
+            f"*{script['mood']}*\n\n"
+            f"{ev.host} secretly loves something. Bring it up in chat and they'll give you a gift {GIFT}\n"
+            f"Talk to them by mentioning the bot with **{ev.host}** in your message."
+        )
+        shown = script["clues"][: state["clues_shown"]]
+        clue_text = "\n".join(f"{i}. {c}" for i, c in enumerate(shown, 1)) or "None yet. One every few hours."
+        fields = [("🔍 Clues", clue_text)]
+        if state["finders"]:
+            lines = [
+                f"{'⭐ ' if uid == state['first'] else ''}**{f['name']}**: {f['gift']}"
+                for uid, f in list(state["finders"].items())[:8]
+            ]
+            fields.append((f"{GIFT} Gifts given", "\n".join(lines)))
+        return Panel(f"{script['emoji']} {ev.host} is visiting", description, COLOR, tuple(fields))
+
+    def status_line(self, ev: Event) -> str:
+        return f"{ev.script['emoji']} {ev.host} is visiting: {ev.script['mood']}"
+
+    def nickname(self, ev: Event) -> str:
+        return f"{ev.script['emoji']} {ev.host}"
+
+    def recap(self, ev: Event) -> str:
+        script, state = ev.script, ev.state
+        lines = [f"🌙 **{ev.host} has left.** \"{script['farewell']}\"", f"The secret was **{script['secret']}**."]
+        if state["first"]:
+            first = state["finders"][state["first"]]["name"]
+            lines.append(f"⭐ First to figure it out: **{first}**. {len(state['finders'])} gift(s) given.")
+        else:
+            lines.append("Nobody figured it out.")
+        return "\n".join(lines)

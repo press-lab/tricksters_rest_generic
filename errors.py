@@ -1,14 +1,23 @@
+import anthropic
 from openai import APIConnectionError, APIError, APITimeoutError, AuthenticationError, RateLimitError
 
 from config import settings
+from llm import EmptyResponse
 
 
+# Order matters: timeouts are a kind of connection error, and every API error is an APIError.
 ERROR_TYPE_BY_EXCEPTION = (
     (RateLimitError, "rate_limit"),
+    (anthropic.RateLimitError, "rate_limit"),
     (APITimeoutError, "timeout"),
+    (anthropic.APITimeoutError, "timeout"),
     (AuthenticationError, "auth"),
+    (anthropic.AuthenticationError, "auth"),
     (APIConnectionError, "connection"),
+    (anthropic.APIConnectionError, "connection"),
+    (EmptyResponse, "provider"),
     (APIError, "provider"),
+    (anthropic.APIError, "provider"),
 )
 
 

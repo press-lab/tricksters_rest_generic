@@ -1,5 +1,5 @@
 """
-Tracks DeepSeek API spend across daily and hourly windows.
+Tracks paid LLM (DeepSeek) API spend across daily and hourly windows.
 Entries are persisted to budget_state.json so limits survive bot restarts.
 """
 
@@ -14,20 +14,42 @@ logger = logging.getLogger("discord_ask_bot.budget")
 BUDGET_FILE = Path(__file__).resolve().parent / "budget_state.json"
 _lock = threading.Lock()
 
-# USD per million tokens for each DeepSeek model (cache-miss rates)
-MODEL_PRICING: dict[str, dict[str, float]] = {
-    "deepseek-v4-flash": {"input": 0.14, "output": 0.28},
-    "deepseek-v4-pro": {"input": 0.435, "output": 0.87},
-    "deepseek-chat": {"input": 0.27, "output": 1.10},
-    "deepseek-reasoner": {"input": 0.55, "output": 2.19},
+# USD per million tokens at PEAK rates: (input cache hit, input cache miss, output).
+# Source: https://api-docs.deepseek.com/quick_start/pricing (checked Oct 2026).
+# Off-peak is half price. Peak = 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday.
+MODEL_PRICING: dict[str, tuple[float, float, float]] = {
+    "deepseek-v4-pro": (0.044, 1.32, 3.96),
+    "deepseek-flash": (0.006, 0.30, 1.20),
+    "deepseek-v4-flash": (0.006, 0.30, 1.20),
 }
-_DEFAULT_PRICING: dict[str, float] = {"input": 0.14, "output": 0.28}
+# Unknown paid models are charged at the most expensive known rate so the cap stays safe.
+_DEFAULT_PRICING = MODEL_PRICING["deepseek-v4-pro"]
+_PEAK_HOURS_UTC = set(range(1, 4)) | set(range(6, 10))
 
 
-def cost_for_usage(model: str, input_tokens: int, output_tokens: int) -> float:
-    """Return USD cost for a single API call."""
-    pricing = MODEL_PRICING.get(model, _DEFAULT_PRICING)
-    return (input_tokens * pricing["input"] + output_tokens * pricing["output"]) / 1_000_000
+def is_peak(when: float | None = None) -> bool:
+    t = time.gmtime(when if when is not None else time.time())
+    return t.tm_wday < 5 and t.tm_hour in _PEAK_HOURS_UTC
+
+
+def cost_for_usage(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_hit_tokens: int = 0,
+    when: float | None = None,
+) -> float:
+    """Return USD cost for a single API call. Free models cost nothing."""
+    if model.endswith(":free") or model == "openrouter/free":
+        return 0.0
+    hit_rate, miss_rate, out_rate = MODEL_PRICING.get(model, _DEFAULT_PRICING)
+    cache_hit_tokens = max(0, min(cache_hit_tokens, input_tokens))
+    cost = (
+        cache_hit_tokens * hit_rate
+        + (input_tokens - cache_hit_tokens) * miss_rate
+        + output_tokens * out_rate
+    ) / 1_000_000
+    return cost if is_peak(when) else cost / 2
 
 
 def record_spend(cost_usd: float) -> None:

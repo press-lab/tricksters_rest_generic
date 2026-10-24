@@ -12,7 +12,10 @@ from config import settings, Personality
 from deterministic import get_deterministic_response
 import lore as lore_module
 from errors import get_user_error_message
+import event_engine
+from event_store import EventStore
 from llm import ask_llm, ask_llm_raw, BudgetExhausted
+import trivia_host
 
 # Per-channel timestamp of last bot response.
 # Used by chaos_chamber_loop to avoid interrupting active conversations.
@@ -134,12 +137,26 @@ class AskBot(discord.Client):
         intents.guilds = True
         intents.messages = True
         intents.guild_messages = True
+        intents.guild_reactions = True
         intents.message_content = settings.message_content_intent
         super().__init__(intents=intents)
         self.tree = app_commands.CommandTree(self)
+        self.events: event_engine.EventEngine | None = None
 
     async def setup_hook(self) -> None:
         _register_personality_commands(self.tree)
+        if trivia_host.ENABLED:
+            self.tree.add_command(_build_trivia_group())
+            trivia_host.bank()
+        events_cfg = event_engine.CONFIG
+        if events_cfg.enabled and events_cfg.channel_ids:
+            self.events = event_engine.EventEngine(
+                self, events_cfg, EventStore(events_cfg.database_path), voice=EventVoice()
+            )
+            self.tree.add_command(event_engine.build_command_group(self.events))
+            self.loop.create_task(self.events.run())
+        else:
+            logger.info("Daily events disabled: no channels configured")
         guild = discord.Object(id=settings.discord_guild_id)
         self.tree.copy_global_to(guild=guild)
         synced = await self.tree.sync(guild=guild)
@@ -157,6 +174,9 @@ def _make_personality_cmd(p: Personality):
         if not is_allowed_channel(interaction.channel_id):
             await interaction.response.send_message("Not enabled in this channel.", ephemeral=True)
             return
+        if not trivia_host.allowed_here(p, interaction.channel_id):
+            await interaction.response.send_message(_not_here_message(p), ephemeral=True)
+            return
         logger.info("/%s from %s: %s", p.name.lower(), interaction.user, message)
         await interaction.response.defer(thinking=True)
         response = await get_response(
@@ -173,6 +193,7 @@ def _make_personality_cmd(p: Personality):
                 author=interaction.user,
             ),
         )
+        response = trivia_host.as_text(response)
         for chunk in split_discord_message(prepare_for_discord(response, p)):
             await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
         record_bot_response(interaction.channel_id)
@@ -185,6 +206,12 @@ def _make_personality_cmd(p: Personality):
     )
 
 
+def _not_here_message(p: Personality) -> str:
+    if trivia_host.is_host(p):
+        return f"🎤 {p.name} can only be called in the trivia channel: {trivia_host.trivia_rooms_text()}"
+    return f"Only {trivia_host.HOST_NAME} plays in this channel."
+
+
 def _register_personality_commands(tree: app_commands.CommandTree) -> None:
     for p in settings.personalities:
         if p.hidden:
@@ -194,6 +221,122 @@ def _register_personality_commands(tree: app_commands.CommandTree) -> None:
             logger.info("Registered /%s slash command", p.name.lower())
         except Exception:
             logger.exception("Failed to register /%s command", p.name.lower())
+
+
+def _build_trivia_group() -> app_commands.Group:
+    """Deterministic /trivia commands: zero LLM calls, so they work even when the model is down."""
+    group = app_commands.Group(name="trivia", description=f"Play trivia with {trivia_host.HOST_NAME}.")
+
+    async def run(interaction: discord.Interaction, tool: str, args: dict | None = None) -> None:
+        if not is_allowed_channel(interaction.channel_id) or not trivia_host.channel_enabled(interaction.channel_id):
+            await interaction.response.send_message("Trivia isn't enabled in this channel.", ephemeral=True)
+            return
+        logger.info("/trivia %s from %s: %s", tool, interaction.user, args or {})
+        reply = await trivia_host.run_slash(interaction.channel_id, interaction.user, tool, args)
+        host = trivia_host.host_personality()
+        chunks = split_discord_message(prepare_for_discord(reply, host))
+        await interaction.response.send_message(chunks[0], allowed_mentions=USER_ALLOWED_MENTIONS)
+        for chunk in chunks[1:]:
+            await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
+        record_bot_response(interaction.channel_id)
+
+    @group.command(name="question", description="Start a new trivia question.")
+    @app_commands.describe(category="Optional category or topic, e.g. history, Harry Potter, DBZ", difficulty="Optional difficulty")
+    @app_commands.choices(difficulty=[
+        app_commands.Choice(name=d, value=d) for d in ("easy", "medium", "hard")
+    ])
+    async def question(
+        interaction: discord.Interaction,
+        category: str | None = None,
+        difficulty: app_commands.Choice[str] | None = None,
+    ) -> None:
+        args = {}
+        if category:
+            args["category"] = category
+        if difficulty:
+            args["difficulty"] = difficulty.value
+        await run(interaction, "get_question", args)
+
+    @group.command(name="hint", description="Get a hint for the current question.")
+    async def hint(interaction: discord.Interaction) -> None:
+        await run(interaction, "give_hint")
+
+    @group.command(name="skip", description="Give up and reveal the answer.")
+    async def skip(interaction: discord.Interaction) -> None:
+        await run(interaction, "reveal_answer")
+
+    @group.command(name="appeal", description="Dispute the ruling on your last answer.")
+    @app_commands.describe(reason="Why your answer should count")
+    async def appeal(interaction: discord.Interaction, reason: str | None = None) -> None:
+        await run(interaction, "appeal", {"reason": reason or ""})
+
+    @group.command(name="flag", description="Report the current or last question as wrong or unfair.")
+    @app_commands.describe(reason="What's wrong with it")
+    async def flag(interaction: discord.Interaction, reason: str | None = None) -> None:
+        await run(interaction, "flag_question", {"reason": reason or ""})
+
+    @group.command(name="leaderboard", description="Trivia points leaderboard.")
+    @app_commands.describe(period="This week (default) or all time")
+    @app_commands.choices(period=[
+        app_commands.Choice(name="this week", value="week"),
+        app_commands.Choice(name="all time", value="all"),
+    ])
+    async def leaderboard(interaction: discord.Interaction, period: app_commands.Choice[str] | None = None) -> None:
+        text = await asyncio.to_thread(trivia_host.leaderboard_text, period.value if period else "week")
+        await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions.none())
+
+    @group.command(name="me", description="Your trivia points, rank, and streaks.")
+    async def me(interaction: discord.Interaction) -> None:
+        text = await asyncio.to_thread(trivia_host.player_text, interaction.user.id, interaction.user.display_name)
+        await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions.none())
+
+    @group.command(name="stats", description="Count questions by difficulty, category, or topic.")
+    @app_commands.describe(subject="Optional category or topic, e.g. Lord of the Rings", group_by="How to group")
+    @app_commands.choices(group_by=[
+        app_commands.Choice(name=g, value=g) for g in ("difficulty", "category", "topic")
+    ])
+    async def stats(
+        interaction: discord.Interaction,
+        subject: str | None = None,
+        group_by: app_commands.Choice[str] | None = None,
+    ) -> None:
+        if not trivia_host.channel_enabled(interaction.channel_id):
+            await interaction.response.send_message("Trivia isn't enabled in this channel.", ephemeral=True)
+            return
+        text = await asyncio.to_thread(trivia_host.stats_text, subject, group_by.value if group_by else "difficulty")
+        await interaction.response.send_message(text, allowed_mentions=USER_ALLOWED_MENTIONS)
+
+    async def admin_reply(interaction: discord.Interaction, text_func, *args) -> None:
+        """Answers are spoilers: owner tools reply privately, and only to server managers."""
+        if not trivia_host.is_admin(interaction.user):
+            await interaction.response.send_message("Only server managers can do that.", ephemeral=True)
+            return
+        text = await asyncio.to_thread(text_func, *args)
+        chunks = split_discord_message(text)
+        await interaction.response.send_message(chunks[0], ephemeral=True)
+        for chunk in chunks[1:]:
+            await interaction.followup.send(chunk, ephemeral=True)
+
+    @group.command(name="browse", description="(Managers) Privately list questions with answers.")
+    @app_commands.describe(subject="Optional category or topic", page="Page number")
+    async def browse(interaction: discord.Interaction, subject: str | None = None, page: int = 1) -> None:
+        await admin_reply(interaction, trivia_host.browse_text, subject, page)
+
+    @group.command(name="flagged", description="(Managers) Privately list questions players flagged.")
+    async def flagged(interaction: discord.Interaction) -> None:
+        await admin_reply(interaction, trivia_host.flagged_text)
+
+    @group.command(name="restore", description="(Managers) Put a flagged question back in rotation.")
+    @app_commands.describe(question_id="The #id from /trivia flagged")
+    async def restore(interaction: discord.Interaction, question_id: int) -> None:
+        await admin_reply(interaction, trivia_host.restore_text, question_id)
+
+    @group.command(name="categories", description="List trivia categories and topics.")
+    @app_commands.describe(category="Optional: show the topics inside one category")
+    async def categories(interaction: discord.Interaction, category: str | None = None) -> None:
+        await run(interaction, "list_categories", {"category": category} if category else None)
+
+    return group
 
 
 bot = AskBot()
@@ -238,13 +381,19 @@ async def ask(interaction: discord.Interaction, prompt: str) -> None:
         await interaction.response.send_message(deterministic_response)
         return
 
-    personality, prompt = require_personality_from_prompt(prompt)
+    if trivia_host.bob_only_channel(interaction.channel_id):
+        personality = trivia_host.host_personality()
+    else:
+        personality, prompt = require_personality_from_prompt(prompt)
     if personality is None:
-        await interaction.response.send_message(get_no_name_message(), ephemeral=False)
+        await interaction.response.send_message(get_no_name_message(interaction.channel_id), ephemeral=False)
+        return
+    if not trivia_host.allowed_here(personality, interaction.channel_id):
+        await interaction.response.send_message(_not_here_message(personality), ephemeral=True)
         return
     await interaction.response.defer(thinking=True)
 
-    response = await get_response(
+    response = await _get_text_response(
         prompt,
         personality,
         interaction.channel,
@@ -330,7 +479,36 @@ async def chaos(interaction: discord.Interaction, character: str | None = None) 
 
 
 @bot.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
+    if bot.events is None or bot.user is None or payload.user_id == bot.user.id:
+        return
+    if payload.member is not None and payload.member.bot:
+        return
+    name = payload.member.display_name if payload.member is not None else str(payload.user_id)
+    try:
+        await bot.events.handle_reaction(payload.channel_id, payload.message_id, payload.user_id, name, str(payload.emoji))
+    except Exception:
+        logger.exception("Daily event failed to handle a reaction")
+
+
+@bot.event
+async def on_interaction(interaction: discord.Interaction) -> None:
+    if bot.events is None or interaction.type != discord.InteractionType.component:
+        return
+    try:
+        await bot.events.handle_interaction(interaction)
+    except Exception:
+        logger.exception("Daily event failed to handle a button press")
+
+
+@bot.event
 async def on_message(message: discord.Message) -> None:
+    if bot.events is not None:
+        try:
+            await bot.events.handle_message(message)
+        except Exception:
+            logger.exception("Daily event failed to handle a message")
+
     if message.author.bot or bot.user is None:
         return
 
@@ -340,10 +518,24 @@ async def on_message(message: discord.Message) -> None:
         logger.info("Message ignored in blocked channel %s", channel_label(message.channel.id))
         return
 
+    was_mentioned = bot.user in message.mentions
+
+    # Channel-wide trivia: un-addressed messages during a live round are answer attempts.
+    if not was_mentioned and trivia_host.channel_enabled(message.channel.id):
+        reply = await trivia_host.answer_from_channel(message.channel.id, message.author, message.content)
+        if reply in trivia_host.REACTIONS:
+            await react_wrong(message, trivia_host.REACTIONS[reply])
+            return
+        if reply:
+            host = trivia_host.host_personality()
+            for chunk in split_discord_message(prepare_for_discord(reply, host)):
+                await message.channel.send(chunk, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
+            record_bot_response(message.channel.id)
+            return
+
     if not settings.respond_to_mentions:
         return
 
-    was_mentioned = bot.user in message.mentions
     if not was_mentioned:
         logger.info("Message ignored because bot was not mentioned")
         return
@@ -363,7 +555,12 @@ async def on_message(message: discord.Message) -> None:
         )
         return
 
-    personality, prompt = require_personality_from_prompt(prompt)
+    if trivia_host.bob_only_channel(message.channel.id):
+        # Only Bob plays here: every mention goes to him, whatever name was used.
+        personality = trivia_host.host_personality()
+        prompt = re.sub(rf"(?i)\b{re.escape(personality.name)}\b[,:]?\s*", "", prompt, count=1).strip()
+    else:
+        personality, prompt = require_personality_from_prompt(prompt)
 
     # Fetch reply reference early — needed to infer personality from a replied-to bot message
     ref_content: str | None = None
@@ -383,7 +580,16 @@ async def on_message(message: discord.Message) -> None:
             logger.info("Inferred personality %s from replied-to bot message", personality.name)
 
     if personality is None:
-        await message.channel.send(get_no_name_message(), reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
+        await message.channel.send(get_no_name_message(message.channel.id), reference=message,
+                                   allowed_mentions=USER_ALLOWED_MENTIONS)
+        return
+
+    if not trivia_host.allowed_here(personality, message.channel.id):
+        logger.info("%s is not allowed in %s", personality.name, channel_label(message.channel.id))
+        if trivia_host.is_host(personality):
+            await message.channel.send(
+                _not_here_message(personality), reference=message, allowed_mentions=USER_ALLOWED_MENTIONS,
+            )
         return
 
     # Resolve member mentions after personality routing so a named target
@@ -468,9 +674,22 @@ async def on_message(message: discord.Message) -> None:
             ),
         )
 
+    if response in trivia_host.REACTIONS:
+        await react_wrong(message, trivia_host.REACTIONS[response])
+        return
+
     for chunk in split_discord_message(prepare_for_discord(response, personality)):
         await message.channel.send(chunk, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
     record_bot_response(message.channel.id)
+
+
+async def react_wrong(message: discord.Message, emoji: str = "❌") -> None:
+    """Wrong trivia guesses get a ❌ (out of guesses: ⛔) instead of a reply, so the channel isn't flooded."""
+    try:
+        await message.add_reaction(emoji)
+    except discord.HTTPException:
+        logger.warning("Could not add reaction in %s; replying instead", channel_label(message.channel.id))
+        await message.channel.send(emoji, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
 
 
 # ---------------------------------------------------------------------------
@@ -486,8 +705,10 @@ _NO_NAME_MESSAGES = [
 ]
 
 
-def get_no_name_message() -> str:
-    names = [p.name for p in settings.personalities if not p.hidden]
+def get_no_name_message(channel_id: int | None = None) -> str:
+    names = [p.name for p in settings.personalities
+             if not p.hidden and trivia_host.allowed_here(p, channel_id) and
+             (channel_id is not None or not trivia_host.is_host(p))]
     name_list = ", ".join(names)
     first = names[0] if names else "someone"
     template = random.choice(_NO_NAME_MESSAGES)
@@ -521,9 +742,10 @@ def resolve_personality(name: str | None, exclude: str | None = None) -> Persona
         p = find_personality_by_name(name)
         if p:
             return p
-    candidates = [p for p in settings.personalities if p.name != exclude] if exclude else list(settings.personalities)
+    everyone = [p for p in settings.personalities if not trivia_host.is_host(p)] or list(settings.personalities)
+    candidates = [p for p in everyone if p.name != exclude] if exclude else list(everyone)
     if not candidates:
-        candidates = list(settings.personalities)
+        candidates = list(everyone)
     if settings.default_personality:
         for p in candidates:
             if p.name.lower() == settings.default_personality.lower():
@@ -555,6 +777,11 @@ def require_personality_from_prompt(prompt: str) -> tuple[Personality | None, st
 # Response pipeline
 # ---------------------------------------------------------------------------
 
+async def _get_text_response(*args, **kwargs) -> str:
+    """get_response for places that can't add a reaction (slash commands, terminal)."""
+    return trivia_host.as_text(await get_response(*args, **kwargs))
+
+
 async def get_response(
     prompt: str,
     personality: Personality,
@@ -582,6 +809,15 @@ async def get_response(
         )
     else:
         llm_prompt = prompt
+
+    channel_id = getattr(channel, "id", None)
+    if trivia_host.is_host(personality) and trivia_host.channel_enabled(channel_id):
+        # Bob runs the game with tools; he skips lore capture to save free-tier requests.
+        try:
+            return await trivia_host.respond(prompt, llm_prompt, personality, ctx, channel_id, current_author)
+        except Exception as error:
+            logger.exception("Trivia host failed")
+            return get_user_error_message(error)
 
     try:
         response = await generate_clean_llm_response(llm_prompt, personality, ctx)
@@ -753,6 +989,11 @@ async def get_channel_context(
                 current_author.id,
                 personality.name,
             )
+
+    if bot.events is not None:
+        event_note = bot.events.character_context(getattr(channel, "id", None), personality.name)
+        if event_note:
+            static_sections.append(event_note)
 
     static = "\n\n".join(static_sections) if static_sections else ""
 
@@ -1073,6 +1314,40 @@ async def chaos_chamber_loop(channel_config) -> None:
                 await channel.send(chunk, allowed_mentions=CHAOS_ALLOWED_MENTIONS)
 
 
+class EventVoice:
+    """Lets daily events speak through the normal character pipeline."""
+
+    def profile(self, host: str) -> str:
+        personality = find_personality_by_name(host)
+        return personality.system_prompt if personality else ""
+
+    async def write(self, prompt: str) -> str:
+        return await asyncio.to_thread(ask_llm_raw, prompt, True)
+
+    async def say(self, channel, host: str, text: str, reference=None) -> None:
+        for chunk in split_discord_message(prepare_for_discord(text, find_personality_by_name(host))):
+            await channel.send(chunk, reference=reference, allowed_mentions=USER_ALLOWED_MENTIONS)
+            reference = None
+        record_bot_response(channel.id)
+
+    async def improvise(self, channel, host: str, instruction: str, reference=None) -> None:
+        personality = find_personality_by_name(host)
+        if personality is None:
+            return
+        try:
+            ctx = await get_channel_context(channel, personality)
+            response = await generate_clean_llm_response(instruction, personality, ctx)
+        except BudgetExhausted:
+            logger.info("Event host %s stays quiet: budget unavailable", host)
+            return
+        except Exception:
+            logger.exception("Event host %s failed to improvise", host)
+            return
+        visible, _ = lore_module.strip_lore_tags(response)
+        if visible.strip():
+            await self.say(channel, host, visible, reference)
+
+
 async def get_chaos_chamber_response(channel: discord.abc.Messageable, character_name: str | None = None) -> tuple[str, Personality | None]:
     if not settings.personalities:
         logger.warning("No personalities configured — skipping chaos post")
@@ -1084,6 +1359,10 @@ async def get_chaos_chamber_response(channel: discord.abc.Messageable, character
         personality = find_personality_by_name(character_name)
         if personality is None:
             logger.warning("Chaos: unknown character %r — picking randomly", character_name)
+
+    if personality is not None and not trivia_host.allowed_here(personality, channel_id):
+        logger.warning("Chaos: %s isn't allowed in this channel — picking randomly", personality.name)
+        personality = None
 
     if personality is None:
         last = _last_chaos_personality.get(channel_id) if channel_id else None
@@ -1414,7 +1693,7 @@ async def trigger_terminal_prompt(
         remaining_prompt,
     )
     async with optional_typing(channel):
-        response = await get_response(
+        response = await _get_text_response(
             remaining_prompt,
             personality,
             channel,

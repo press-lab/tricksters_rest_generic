@@ -1,3 +1,4 @@
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,8 @@ except ModuleNotFoundError:
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "bot_config.toml"
 PERSONALITIES_DIR = BASE_DIR / "personalities"
-load_dotenv(BASE_DIR / ".env")
+# override=True: the repo .env wins over any stale key set in Windows environment variables.
+load_dotenv(BASE_DIR / ".env", override=True)
 
 
 PROVIDER_DEFAULTS = {
@@ -21,6 +23,11 @@ PROVIDER_DEFAULTS = {
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-v4-flash",
         "key_env": "DEEPSEEK_API_KEY",
+    },
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "google/gemma-4-31b-it:free",
+        "key_env": "OPENROUTER_API_KEY",
     },
 }
 
@@ -65,6 +72,19 @@ class Personality:
 
 
 @dataclass(frozen=True)
+class FallbackLLM:
+    """Free backup model used when the paid model is over budget or failing."""
+    provider: str
+    api_format: str
+    base_url: str
+    model: str
+    models: tuple[str, ...]
+    api_key: str
+    timeout_seconds: float
+    use_for_lore: bool
+
+
+@dataclass(frozen=True)
 class Settings:
     discord_token: str
     discord_guild_id: int
@@ -78,6 +98,12 @@ class Settings:
     llm_base_url: str
     llm_model: str
     llm_timeout_seconds: float
+    # OpenRouter only: models tried in order if the primary model is unavailable
+    llm_fallback_models: tuple[str, ...]
+    # DeepSeek only: "enabled" or "disabled" (thinking costs extra output tokens)
+    llm_thinking: str | None
+    # Backup model for when the primary is over budget or erroring (None = no fallback)
+    llm_fallback: FallbackLLM | None
     # Spend limits
     budget_daily_limit_usd: float
     budget_hourly_limit_usd: float
@@ -159,6 +185,9 @@ def load_settings() -> Settings:
         ),
         llm_model=llm_config.get("model", defaults["model"]),
         llm_timeout_seconds=float(llm_config.get("timeout_seconds", 45)),
+        llm_fallback_models=tuple(str(m) for m in llm_config.get("fallback_models", [])),
+        llm_thinking=(str(llm_config["thinking"]).lower() if llm_config.get("thinking") else None),
+        llm_fallback=load_fallback_llm(llm_config.get("fallback", {})),
         budget_daily_limit_usd=float(budget_config.get("daily_limit_usd", 0.50)),
         budget_hourly_limit_usd=float(budget_config.get("hourly_limit_usd", 0.10)),
         budget_exhausted_messages=budget_config.get("exhausted_messages", [
@@ -261,6 +290,30 @@ def load_lore_cards(filename: str) -> tuple[LoreCard, ...]:
     )
 
 
+def load_fallback_llm(fallback_config: dict) -> FallbackLLM | None:
+    if not fallback_config or not bool(fallback_config.get("enabled", False)):
+        return None
+    provider = str(fallback_config.get("provider", "openrouter")).lower()
+    defaults = PROVIDER_DEFAULTS.get(provider, {})
+    key_env = str(fallback_config.get("key_env") or defaults.get("key_env", ""))
+    api_key = os.getenv(key_env, "").strip() if key_env else ""
+    if not api_key:
+        logging.getLogger("discord_ask_bot.config").warning(
+            "Fallback LLM disabled: %s is not set in .env", key_env or "key_env"
+        )
+        return None
+    return FallbackLLM(
+        provider=provider,
+        api_format=str(fallback_config.get("api_format", "openai")).lower(),
+        base_url=str(fallback_config.get("base_url") or defaults.get("base_url", "")),
+        model=str(fallback_config.get("model") or defaults.get("model", "")),
+        models=tuple(str(m) for m in fallback_config.get("fallback_models", [])),
+        api_key=api_key,
+        timeout_seconds=float(fallback_config.get("timeout_seconds", 45)),
+        use_for_lore=bool(fallback_config.get("use_for_lore", False)),
+    )
+
+
 def load_bot_config() -> dict:
     if not CONFIG_PATH.exists():
         return {}
@@ -303,13 +356,14 @@ def load_chaos_channels(chaos_config: dict) -> tuple[ChaosChannel, ...]:
 
 
 def load_error_messages(error_config: dict) -> dict[str, str]:
+    # Shown to Discord users, so plain language: what happened and what to do.
     defaults = {
-        "rate_limit": "The magic is winded. Try again in a minute.",
-        "timeout": "The spell wandered off and missed its cue. Try again in a moment.",
-        "auth": "The ritual circle is missing a rune. Tell the keeper to check the terminal.",
-        "connection": "The ether coughed and dropped the thread. Try again in a bit.",
-        "provider": "The magic coughed up smoke. Try again in a bit.",
-        "generic": "The magic sputtered out. Try again in a moment.",
+        "rate_limit": "Too many people are talking to me at once. Give it a minute and try again.",
+        "timeout": "I took too long to think of an answer and gave up. Try again in a moment.",
+        "auth": "I can't log in to my AI service right now. Let the bot owner know so they can fix it.",
+        "connection": "I can't reach my AI service. It might be down. Try again in a few minutes.",
+        "provider": "My AI service hiccuped and didn't answer. Try again in a moment.",
+        "generic": "Something broke on my end. Try again, and if it keeps happening, let the bot owner know.",
     }
     configured_messages = error_config.get("messages", {})
     return defaults | configured_messages

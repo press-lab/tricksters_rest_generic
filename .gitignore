@@ -19,3 +19,5 @@ personalities/*.lock
 bot_err*.txt
 bot_out*.txt
 bot_pid.txt
+trivia.sqlite3
+events.sqlite3
