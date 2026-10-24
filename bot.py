@@ -8,7 +8,7 @@ import time
 import discord
 from discord import app_commands
 
-from config import settings, Personality
+from config import settings, Personality, ResponseStyle
 from deterministic import get_deterministic_response
 import lore as lore_module
 from errors import get_user_error_message
@@ -68,6 +68,8 @@ async def capture_lore_from_source(
     personality: Personality,
     source: lore_module.LoreSource,
 ) -> None:
+    if is_guest(personality):
+        return
     try:
         extraction_prompt = lore_module.build_extraction_prompt(
             source,
@@ -579,6 +581,11 @@ async def on_message(message: discord.Message) -> None:
             personality = inferred
             logger.info("Inferred personality %s from replied-to bot message", personality.name)
 
+    if personality is None and bot.events is not None:
+        guest = bot.events.guest_in(message.channel.id)
+        if guest:
+            personality = guest_personality(guest)
+
     if personality is None:
         await message.channel.send(get_no_name_message(message.channel.id), reference=message,
                                    allowed_mentions=USER_ALLOWED_MENTIONS)
@@ -726,7 +733,8 @@ def find_personality_by_name(name: str) -> Personality | None:
     for p in settings.personalities:
         if p.name.lower() == resolved.lower():
             return p
-    return None
+    guest = bot.events.guest_by_name(resolved) if bot.events is not None and resolved else None
+    return guest_personality(guest) if guest else None
 
 
 def _personality_from_bot_message(content: str) -> Personality | None:
@@ -1314,38 +1322,60 @@ async def chaos_chamber_loop(channel_config) -> None:
                 await channel.send(chunk, allowed_mentions=CHAOS_ALLOWED_MENTIONS)
 
 
-class EventVoice:
-    """Lets daily events speak through the normal character pipeline."""
+_GUESTS: dict[str, Personality] = {}
+_GUEST_EXHAUSTED = ("I need a little rest. Back in a bit.", "My head's spinning. Give me a moment.")
 
-    def profile(self, host: str) -> str:
-        personality = find_personality_by_name(host)
-        return personality.system_prompt if personality else ""
+
+def guest_personality(guest: dict) -> Personality:
+    """Today's one-off event guest as a Personality, so it can use the normal reply pipeline."""
+    key = guest["name"].lower()
+    existing = _GUESTS.get(key)
+    if existing is None or existing.system_prompt != guest.get("profile", ""):
+        existing = Personality(
+            name=guest["name"],
+            system_prompt=guest.get("profile", ""),
+            exhausted_messages=_GUEST_EXHAUSTED,
+            lore_cards=(),
+            lore_cards_file=None,
+            response_style=ResponseStyle(min_words=3, max_words=60),
+            hidden=True,
+            trigger_users=frozenset(),
+            ignore_chance=0,
+        )
+        _GUESTS[key] = existing
+    return existing
+
+
+def is_guest(personality: Personality) -> bool:
+    return _GUESTS.get(personality.name.lower()) is personality
+
+
+class EventVoice:
+    """Lets daily events speak as the day's guest through the normal reply pipeline."""
 
     async def write(self, prompt: str) -> str:
         return await asyncio.to_thread(ask_llm_raw, prompt, True)
 
-    async def say(self, channel, host: str, text: str, reference=None) -> None:
-        for chunk in split_discord_message(prepare_for_discord(text, find_personality_by_name(host))):
+    async def say(self, channel, guest: dict, text: str, reference=None) -> None:
+        for chunk in split_discord_message(prepare_for_discord(text, guest_personality(guest))):
             await channel.send(chunk, reference=reference, allowed_mentions=USER_ALLOWED_MENTIONS)
             reference = None
         record_bot_response(channel.id)
 
-    async def improvise(self, channel, host: str, instruction: str, reference=None) -> None:
-        personality = find_personality_by_name(host)
-        if personality is None:
-            return
+    async def improvise(self, channel, guest: dict, instruction: str, reference=None) -> None:
+        personality = guest_personality(guest)
         try:
             ctx = await get_channel_context(channel, personality)
             response = await generate_clean_llm_response(instruction, personality, ctx)
         except BudgetExhausted:
-            logger.info("Event host %s stays quiet: budget unavailable", host)
+            logger.info("Event guest %s stays quiet: budget unavailable", guest["name"])
             return
         except Exception:
-            logger.exception("Event host %s failed to improvise", host)
+            logger.exception("Event guest %s failed to improvise", guest["name"])
             return
         visible, _ = lore_module.strip_lore_tags(response)
         if visible.strip():
-            await self.say(channel, host, visible, reference)
+            await self.say(channel, guest, visible, reference)
 
 
 async def get_chaos_chamber_response(channel: discord.abc.Messageable, character_name: str | None = None) -> tuple[str, Personality | None]:

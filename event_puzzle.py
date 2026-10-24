@@ -56,6 +56,7 @@ def render(board: list[int]) -> str:
 class SharedPuzzle(Format):
     name = "shared_puzzle"
     label = "Shared puzzle"
+    host_role = "scramble a sliding tile puzzle and dare the whole channel to solve it together"
 
     def make_script(self, host: str, rng: random.Random, recent_scripts: list[dict], prep: dict | None = None) -> dict:
         return {"board": scramble(rng),
@@ -76,6 +77,11 @@ class SharedPuzzle(Format):
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("movers", {}))
 
+    def debug(self, ev: Event) -> str:
+        state = ev.state
+        return (f"🧩 Board now:\n{render(state['board'])}\n{state['moves']} moves by {len(state['movers'])} people. "
+                f"{'Solved.' if state['solved_by'] else 'Not solved.'}")
+
     def opening(self, ev: Event) -> str:
         return ev.script["speech"]
 
@@ -88,7 +94,7 @@ class SharedPuzzle(Format):
             return ButtonResult(private="The puzzle's already solved.")
         uid = str(press.user_id)
         if press.at - state["last_press"].get(uid, 0) < PRESS_COOLDOWN_SECONDS:
-            return ButtonResult(private="Easy! One slide at a time.")
+            return ButtonResult()
         if not slide(state["board"], press.action):
             return ButtonResult(private="No tile can slide that way.")
         state["last_press"][uid] = press.at
@@ -98,10 +104,6 @@ class SharedPuzzle(Format):
         mover["moves"] += 1
         if state["board"] == SOLVED:
             state["solved_by"] = press.user_name
-            return ButtonResult(Outcome(changed=True, announce=(
-                f"🧩 **Solved!** {len(state['movers'])} people, {state['moves']} moves. "
-                f"**{press.user_name}** slid the last tile."
-            )))
         return ButtonResult(Outcome(changed=True))
 
     def character_context(self, ev: Event, character: str) -> str:
@@ -112,7 +114,8 @@ class SharedPuzzle(Format):
         state = ev.state
         top = render(state["board"])
         if state["solved_by"]:
-            top += f"\n\n🏆 Solved in {state['moves']} moves. Last tile: **{state['solved_by']}**."
+            top += (f"\n\n🏆 **Solved!** {len(state['movers'])} people, {state['moves']} moves. "
+                    f"**{state['solved_by']}** slid the last tile.")
         else:
             top += "\n\nGet the tiles back in order 1 to 8. Each button slides a tile into the gap. Anyone can play."
         fields = []
@@ -120,14 +123,6 @@ class SharedPuzzle(Format):
         if movers:
             fields.append(("🧩 Most slides", "\n".join(f"**{m['name']}** · {m['moves']}" for m in movers)))
         return Panel("🧩 Shared puzzle", top, COLOR, tuple(fields))
-
-    def status_line(self, ev: Event) -> str:
-        if ev.state["solved_by"]:
-            return f"🧩 Puzzle solved in {ev.state['moves']} moves"
-        return f"🧩 Puzzle: {ev.state['moves']} moves so far"
-
-    def nickname(self, ev: Event) -> str:
-        return f"🧩 {ev.host}"
 
     def recap(self, ev: Event) -> str:
         state = ev.state

@@ -1,6 +1,7 @@
 """Daily events: when each day's event starts and ends, the panel kept at the bottom
-of the channel, buttons and reactions, the channel creature, the bot's nickname and
-status, and the /event commands.
+of the channel, buttons and reactions, the channel creature, and the /event commands.
+Events never rename the bot or change its status: that account also speaks as the
+regular characters.
 
 Game logic lives in the formats (event_formats.py and one module per format) and in
 event_creature.py; this module only talks to Discord and decides when things happen.
@@ -20,6 +21,7 @@ from zoneinfo import ZoneInfo
 import discord
 from discord import app_commands
 
+import event_cast
 import event_creature as creature
 from config import BASE_DIR, load_bot_config
 from event_formats import Event, Format, Incoming, Outcome, Press, ReactionIn, parse_json_object
@@ -38,7 +40,7 @@ FORMATS: dict[str, Format] = {
 BUTTON_PREFIX = "event:"
 TICK_SECONDS = 20
 EDIT_INTERVAL_SECONDS = 15
-STATUS_REFRESH_SECONDS = 300
+PRIVATE_REPLY_SECONDS = 30
 RECENT_EVENTS = 30
 HISTORY_LIMIT = 1000
 AI_ATTEMPTS = 2
@@ -52,15 +54,14 @@ _STYLES = {
 
 
 class Voice(Protocol):
-    """How events reach the characters and the AI; bot.py provides the real one."""
-
-    def profile(self, host: str) -> str: ...
+    """How events reach the AI and speak as the day's guest; bot.py provides the real one.
+    A guest is a dict from event_cast with at least "name" and "profile"."""
 
     async def write(self, prompt: str) -> str: ...
 
-    async def say(self, channel, host: str, text: str, reference=None) -> None: ...
+    async def say(self, channel, guest: dict, text: str, reference=None) -> None: ...
 
-    async def improvise(self, channel, host: str, instruction: str, reference=None) -> None: ...
+    async def improvise(self, channel, guest: dict, instruction: str, reference=None) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,6 @@ class EventsConfig:
     database_path: Path
     sticky_min_messages: int
     sticky_cooldown_seconds: float
-    host_cooldown_days: int
     creature: bool = True
 
 
@@ -94,7 +94,6 @@ def load_events_config(raw: dict) -> EventsConfig:
         database_path=BASE_DIR / str(raw.get("database_file", "events.sqlite3")),
         sticky_min_messages=int(raw.get("sticky_min_messages", 6)),
         sticky_cooldown_seconds=float(raw.get("sticky_cooldown_seconds", 120)),
-        host_cooldown_days=int(raw.get("host_cooldown_days", 7)),
         creature=bool(raw.get("creature", True)),
     )
 
@@ -124,20 +123,28 @@ def pick_format(recent: list[Event], rng: random.Random, available: list[Format]
     return rng.choices(choices, weights=[format_weight(f, recent) for f in choices])[0]
 
 
-def pick_host(candidates: list[str], recent: list[Event], rng: random.Random, cooldown: int) -> str:
-    used = {e.host for e in recent[:cooldown]}
-    return rng.choice([c for c in candidates if c not in used] or candidates)
-
-
-def default_hosts(channel_id: int) -> list[str]:
+def regular_character_names() -> set[str]:
     from config import settings
-    import trivia_host
 
-    return [
-        p.name for p in settings.personalities
-        if not p.hidden and not p.trigger_users and not trivia_host.is_host(p)
-        and trivia_host.allowed_here(p, channel_id)
-    ]
+    return {p.name.lower() for p in settings.personalities}
+
+
+def guest_of(ev: Event) -> dict:
+    return ev.script.get("character") or {"name": ev.host, "profile": ""}
+
+
+def _clock_label(t: time) -> str:
+    hour = t.hour % 12 or 12
+    return f"{hour}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
+
+
+def panel_text(embed: discord.Embed) -> str:
+    parts = [f"## {embed.title}", embed.description or ""]
+    parts += [f"**{field.name}**\n{field.value}" for field in embed.fields]
+    if embed.footer and embed.footer.text:
+        parts.append(f"-# {embed.footer.text}")
+    text = "\n\n".join(p for p in parts if p)
+    return text if len(text) <= 2000 else text[:1999] + "…"
 
 
 class _PanelView(discord.ui.View):
@@ -153,7 +160,8 @@ class _Sticky:
     last_post: float = 0.0
     last_edit: float = 0.0
     dirty: bool = False
-    shown: dict | None = None
+    bump: bool = False
+    shown: object = None
 
 
 class EventEngine:
@@ -164,7 +172,7 @@ class EventEngine:
         store: EventStore,
         *,
         voice: Voice | None = None,
-        hosts: Callable[[int], list[str]] = default_hosts,
+        reserved_names: Callable[[], set[str]] = regular_character_names,
         now: Callable[[], datetime] | None = None,
         rng: random.Random | None = None,
         clock: Callable[[], float] = _time.monotonic,
@@ -173,18 +181,18 @@ class EventEngine:
         self.cfg = cfg
         self.store = store
         self.voice = voice
-        self._hosts = hosts
+        self._reserved_names = reserved_names
         self._now = now or (lambda: datetime.now(cfg.timezone))
         self._rng = rng or random.Random()
         self._clock = clock
         self._active: dict[int, Event | None] = {}
         self._creatures: dict[int, dict] = {}
+        # Channels where Discord refused embeds (no Embed Links permission): panels go out as text.
+        self._text_panels: set[int] = set()
         self._sticky: dict[int, _Sticky] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._background: set[asyncio.Task] = set()
-        self._presence_for: int | None = None
-        self._presence_text: str | None = None
-        self._presence_at = 0.0
+        self._told: dict[int, float] = {}
 
     # --- lookups ---------------------------------------------------------
 
@@ -209,6 +217,113 @@ class EventEngine:
             self._creatures[channel_id] = state
         return self._creatures[channel_id]
 
+    def guest_by_name(self, name: str) -> dict | None:
+        """Today's guest with this name in any event channel, so people can @mention them."""
+        for channel_id in self.cfg.channel_ids:
+            ev = self.active(channel_id)
+            if ev is not None and ev.host.lower() == name.lower():
+                return guest_of(ev)
+        return None
+
+    def guest_in(self, channel_id: int | None) -> dict | None:
+        if channel_id not in self.cfg.channel_ids:
+            return None
+        ev = self.active(channel_id)
+        return guest_of(ev) if ev is not None else None
+
+    def status_text(self, channel_id: int) -> str:
+        """Where things stand in this channel: schedule, current event, panel, creature, history."""
+        now = self._now()
+        day = now.date().isoformat()
+        zone = now.tzname()
+        opens = _clock_label(self.cfg.open_time)
+        closes = _clock_label(self.cfg.close_time) if self.cfg.close_time else "midnight"
+        lines = [f"🕒 Now {_clock_label(now.time())} {zone}. Events run {opens} to {closes} {zone} "
+                 f"({'open now' if in_window(now, self.cfg) else 'closed now'})."]
+
+        ev = self.active(channel_id)
+        if ev is not None:
+            fmt = FORMATS[ev.format_name]
+            guest = guest_of(ev)
+            started = datetime.fromtimestamp(self.store.started_at(ev.id), self.cfg.timezone)
+            lines.append(
+                f"▶️ **Running:** {fmt.label} with {guest.get('emoji', '')} **{guest['name']}** "
+                f"(event #{ev.id}, started {_clock_label(started.time())}). "
+                f"{fmt.engagement(ev)} people involved so far."
+            )
+            sticky = self._sticky.get(channel_id)
+            if ev.sticky_message_id:
+                guild = getattr(self.client.get_channel(channel_id), "guild", None) if self.client else None
+                where = (f"https://discord.com/channels/{guild.id}/{channel_id}/{ev.sticky_message_id}"
+                         if guild is not None else f"message {ev.sticky_message_id}")
+                mode = "plain text (bot lacks Embed Links)" if channel_id in self._text_panels else "embed"
+                bump = (f", {sticky.since} message(s) below it, moved {int(self._clock() - sticky.last_post)}s ago"
+                        if sticky and sticky.last_post else "")
+                lines.append(f"📌 Panel: {where} ({mode}{bump}).")
+            else:
+                lines.append("📌 Panel: **not posted** (retried every 20s; check the bot's permissions and log).")
+        else:
+            today = self.store.for_day(channel_id, day)
+            if today is not None:
+                lines.append(f"⏹️ **No event running.** Today's ({FORMATS[today.format_name].label if today.format_name in FORMATS else today.format_name} "
+                             f"with {today.host}) already ended, so the next one starts tomorrow at {opens}. "
+                             "Use `/event start` to run another now.")
+            elif in_window(now, self.cfg):
+                lines.append(f"⏳ **No event running.** One should start within {TICK_SECONDS}s.")
+            else:
+                lines.append(f"💤 **No event running.** The next one starts at {opens} {zone}.")
+
+        pet = self.creature_state(channel_id)
+        if pet is not None:
+            emoji, label = creature.stage(pet)
+            line = (f"{emoji} Creature: **{pet['name']} the {label}**, mood {pet['mood']}, streak {pet['streak']} "
+                    f"(best {pet['best_streak']}), {pet['fed_days']} good day(s), {pet['misses']} missed.")
+            today_need = pet.get("today")
+            if today_need and today_need["day"] == day:
+                need = creature.NEEDS_BY_ID[today_need["need"]]
+                state = "met" if today_need["done"] else f"{today_need['progress']}/{need.goal}"
+                line += f" Today it {need.describe(pet['name'])}: {state}."
+            lines.append(line)
+
+        recent = self.store.recent(channel_id, 5)
+        if recent:
+            rows = [
+                f"#{e.id} {e.day} · {FORMATS[e.format_name].label if e.format_name in FORMATS else e.format_name} · "
+                f"{e.host} · {FORMATS[e.format_name].engagement(e) if e.format_name in FORMATS else '?'} involved"
+                for e in recent
+            ]
+            lines.append("🗂️ Recent events:\n" + "\n".join(rows))
+
+        try:
+            import budget
+            from config import settings
+            lines.append(f"💸 AI spend, last 24h: ${budget.get_daily_spend():.3f} of ${settings.budget_daily_limit_usd:.2f}.")
+        except Exception:
+            pass
+        text = "\n\n".join(lines)
+        return text if len(text) <= 2000 else text[:1999] + "…"
+
+    def debug_text(self, channel_id: int) -> str:
+        """Everything hidden about today's event in this channel, for admins testing it."""
+        ev = self.active(channel_id)
+        if ev is None:
+            return "No event is running here."
+        fmt = FORMATS[ev.format_name]
+        guest = guest_of(ev)
+        lines = [
+            f"**{fmt.label}** (event #{ev.id}, {ev.day})",
+            f"Guest: {guest.get('emoji', '')} **{guest['name']}**, {guest.get('title', '')} "
+            f"({guest.get('source', '?')} guest, {ev.script.get('source', '?')} script)",
+            fmt.debug(ev),
+        ]
+        pet = self.creature_state(channel_id)
+        if pet is not None and pet.get("today"):
+            need = creature.NEEDS_BY_ID[pet["today"]["need"]]
+            lines.append(f"Creature: {pet['name']} {need.describe(pet['name'])}: "
+                         f"{pet['today']['progress']}/{need.goal}{' (met)' if pet['today']['done'] else ''}")
+        text = "\n\n".join(lines)
+        return text if len(text) <= 2000 else text[:1999] + "…"
+
     def character_context(self, channel_id: int | None, character: str) -> str | None:
         """Event facts for a character speaking in this channel, added to its prompt."""
         if channel_id not in self.cfg.channel_ids:
@@ -223,6 +338,11 @@ class EventEngine:
     async def run(self) -> None:
         await self.client.wait_until_ready()
         logger.info("Daily events running in channels %s", list(self.cfg.channel_ids))
+        for channel_id in self.cfg.channel_ids:
+            try:
+                await self.restore_nickname(channel_id)
+            except Exception:
+                logger.exception("Couldn't check the bot's nickname in %s", channel_id)
         while True:
             for channel_id in self.cfg.channel_ids:
                 try:
@@ -247,8 +367,20 @@ class EventEngine:
                 channel = await self._channel(channel_id)
                 if channel is not None:
                     await self._act(ev, channel, outcome)
-                await self._sync_presence(ev)
                 await self._refresh_sticky(ev)
+
+    async def restore_nickname(self, channel_id: int) -> None:
+        """Older versions renamed the bot for each event. Undo that if an event name is still on it."""
+        channel = await self._channel(channel_id)
+        guild = getattr(channel, "guild", None)
+        if guild is None or not guild.me.nick:
+            return
+        for ev in self.store.recent(channel_id, RECENT_EVENTS):
+            if "_nick_before" in ev.state and ev.host.lower() in guild.me.nick.lower():
+                old = guild.me.nick
+                await guild.me.edit(nick=ev.state["_nick_before"])
+                logger.info("Restored the bot's nickname to %r (was %r)", ev.state["_nick_before"], old)
+                return
 
     async def start_now(self, channel_id: int, format_name: str | None = None) -> Event | None:
         async with self._lock(channel_id):
@@ -290,6 +422,7 @@ class EventEngine:
             if pet_outcome.changed:
                 self.store.save_creature(channel_id, pet)
                 sticky.dirty = True
+                sticky.bump = sticky.bump or pet_outcome.bump
             await self._act(ev, message.channel, pet_outcome, message)
 
     async def handle_reaction(self, channel_id: int, message_id: int, user_id: int, user_name: str, emoji: str) -> None:
@@ -318,20 +451,27 @@ class EventEngine:
         press = Press(interaction.user.id, interaction.user.display_name, custom_id[len(BUTTON_PREFIX):], at)
         result = fmt.on_button(ev, press, self._rng)
         outcome = result.outcome
+        private = result.private if result.private and self._may_tell(interaction.user.id, at) else None
         if not outcome.changed:
-            await interaction.response.send_message(result.private or "Nothing happened.", ephemeral=True)
+            if private:
+                await interaction.response.send_message(private, ephemeral=True)
+            else:
+                await interaction.response.defer()
             return True
         self.store.save(ev)
         sticky = self._sticky.setdefault(channel_id, _Sticky())
-        if interaction.message is not None and interaction.message.id == ev.sticky_message_id:
-            embed = self._embed(ev)
-            await interaction.response.edit_message(embed=embed, view=self._view(ev))
-            sticky.shown = embed.to_dict()
+        if outcome.bump and sticky.since > 0:
+            await interaction.response.defer()
+            await self._repost(ev, interaction.channel)
+        elif interaction.message is not None and interaction.message.id == ev.sticky_message_id:
+            body, shown = self._panel(ev)
+            await interaction.response.edit_message(**body, view=self._view(ev))
+            sticky.shown = shown
         else:
             await interaction.response.defer()
             sticky.dirty = True
-        if result.private:
-            await interaction.followup.send(result.private, ephemeral=True)
+        if private:
+            await interaction.followup.send(private, ephemeral=True)
         await self._act(ev, interaction.channel, outcome)
         return True
 
@@ -340,10 +480,20 @@ class EventEngine:
     def _lock(self, channel_id: int) -> asyncio.Lock:
         return self._locks.setdefault(channel_id, asyncio.Lock())
 
+    def _may_tell(self, user_id: int, at: float) -> bool:
+        """Private replies pile up in the presser's view, so allow one per person every so often."""
+        if at - self._told.get(user_id, float("-inf")) < PRIVATE_REPLY_SECONDS:
+            return False
+        self._told[user_id] = at
+        return True
+
     def _changed(self, ev: Event, outcome: Outcome) -> None:
+        sticky = self._sticky.setdefault(ev.channel_id, _Sticky())
         if outcome.changed:
             self.store.save(ev)
-            self._sticky.setdefault(ev.channel_id, _Sticky()).dirty = True
+            sticky.dirty = True
+        if outcome.bump:
+            sticky.bump = True
 
     async def _act(self, ev: Event, channel, outcome: Outcome, message=None) -> None:
         reference = message if outcome.reply else None
@@ -356,19 +506,30 @@ class EventEngine:
             if outcome.announce:
                 await channel.send(outcome.announce, allowed_mentions=NO_MENTIONS)
             if outcome.say:
-                await self._say(channel, ev.host, outcome.say, reference)
+                await self._say(channel, guest_of(ev), outcome.say, reference)
         except discord.HTTPException:
             logger.exception("Couldn't post event message in %s", ev.channel_id)
         if outcome.improvise and self.voice is not None:
-            task = asyncio.create_task(self.voice.improvise(channel, ev.host, outcome.improvise, reference))
+            task = asyncio.create_task(self.voice.improvise(channel, guest_of(ev), outcome.improvise, reference))
             self._background.add(task)
             task.add_done_callback(self._background.discard)
 
-    async def _say(self, channel, host: str, text: str, reference=None) -> None:
+    async def _say(self, channel, guest: dict, text: str, reference=None) -> None:
         if self.voice is not None:
-            await self.voice.say(channel, host, text, reference)
+            await self.voice.say(channel, guest, text, reference)
         else:
-            await channel.send(f"**{host}:** {text}", reference=reference, allowed_mentions=NO_MENTIONS)
+            await channel.send(f"**{guest['name']}:** {text}", reference=reference, allowed_mentions=NO_MENTIONS)
+
+    async def _cast(self, fmt: Format) -> dict:
+        used = self.store.all_hosts() | self._reserved_names()
+        if self.voice is not None:
+            prompt = event_cast.cast_prompt(fmt.host_role, sorted(used))
+            for attempt in range(1, AI_ATTEMPTS + 1):
+                try:
+                    return event_cast.apply_cast(parse_json_object(await self.voice.write(prompt)), used)
+                except Exception as exc:
+                    logger.warning("AI guest for %s unusable (attempt %d): %s", fmt.name, attempt, exc)
+        return event_cast.fallback_character(self._rng, used)
 
     async def _prep(self, channel, now: datetime) -> dict:
         if not any(f.needs_history for f in FORMATS.values()):
@@ -390,10 +551,11 @@ class EventEngine:
         jump = f"https://discord.com/channels/{guild.id}/{channel.id}/" if guild is not None else ""
         return {"history": history, "jump_base": jump}
 
-    async def _write_script(self, fmt: Format, host: str, script: dict, recent_scripts: list[dict]) -> dict:
+    async def _write_script(self, fmt: Format, guest: dict, script: dict, recent_scripts: list[dict]) -> dict:
+        host = guest["name"]
         if self.voice is None:
             return script
-        prompt = fmt.ai_prompt(host, self.voice.profile(host), script, recent_scripts)
+        prompt = fmt.ai_prompt(host, guest["profile"], script, recent_scripts)
         if prompt is None:
             return script
         for attempt in range(1, AI_ATTEMPTS + 1):
@@ -408,10 +570,6 @@ class EventEngine:
         channel = await self._channel(channel_id)
         if channel is None:
             return None
-        hosts = self._hosts(channel_id)
-        if not hosts:
-            logger.warning("No characters can host events in %s", channel_id)
-            return None
         now = self._now()
         prep = await self._prep(channel, now)
         recent = self.store.recent(channel_id, RECENT_EVENTS)
@@ -422,10 +580,11 @@ class EventEngine:
                 return None
         else:
             fmt = pick_format(recent, self._rng, [f for f in FORMATS.values() if f.available(prep)])
-        host = pick_host(hosts, recent, self._rng, self.cfg.host_cooldown_days)
+        guest = await self._cast(fmt)
+        host = guest["name"]
         recent_scripts = [e.script for e in recent if e.format_name == fmt.name]
         script = fmt.make_script(host, self._rng, recent_scripts, prep)
-        script = await self._write_script(fmt, host, script, recent_scripts)
+        script = {**await self._write_script(fmt, guest, script, recent_scripts), "character": guest}
         ev = self.store.create(channel_id, day, fmt.name, host, script, fmt.initial_state(script, now.timestamp()))
         self._active[channel_id] = ev
         self._sticky[channel_id] = _Sticky()
@@ -433,12 +592,12 @@ class EventEngine:
         if pet is not None:
             creature.new_day(pet, day, self._rng)
             self.store.save_creature(channel_id, pet)
-        logger.info("Started %s in %s hosted by %s (%s script)", fmt.name, channel_id, host, script.get("source"))
-        await self._sync_presence(ev)
+        logger.info("Started %s in %s with guest %s (%s guest, %s script)", fmt.name, channel_id, host,
+                    guest.get("source"), script.get("source"))
         opening = fmt.opening(ev)
         if opening:
             try:
-                await self._say(channel, host, opening)
+                await self._say(channel, guest, opening)
             except discord.HTTPException:
                 logger.exception("Couldn't post opening line in %s", channel_id)
         await self._repost(ev, channel)
@@ -466,7 +625,6 @@ class EventEngine:
                 await channel.send(recap, allowed_mentions=NO_MENTIONS)
             except discord.HTTPException:
                 logger.exception("Couldn't post recap in %s", ev.channel_id)
-        await self._clear_presence(ev, channel)
 
     async def _refresh_sticky(self, ev: Event) -> None:
         channel = await self._channel(ev.channel_id)
@@ -478,19 +636,20 @@ class EventEngine:
             sticky.since >= self.cfg.sticky_min_messages
             and now - sticky.last_post >= self.cfg.sticky_cooldown_seconds
         )
-        if ev.sticky_message_id is None or buried:
+        if ev.sticky_message_id is None or buried or (sticky.bump and sticky.since > 0):
             await self._repost(ev, channel)
             return
+        sticky.bump = False
         if not sticky.dirty or now - sticky.last_edit < EDIT_INTERVAL_SECONDS:
             return
         sticky.dirty = False
-        embed = self._embed(ev)
-        if embed.to_dict() == sticky.shown:
+        body, shown = self._panel(ev)
+        if shown == sticky.shown:
             return
         sticky.last_edit = now
         try:
-            await channel.get_partial_message(ev.sticky_message_id).edit(embed=embed, view=self._view(ev))
-            sticky.shown = embed.to_dict()
+            await channel.get_partial_message(ev.sticky_message_id).edit(**body, view=self._view(ev))
+            sticky.shown = shown
         except discord.NotFound:
             await self._repost(ev, channel)
         except discord.HTTPException as exc:
@@ -501,9 +660,18 @@ class EventEngine:
         if ev.sticky_message_id:
             await self._delete(channel, ev.sticky_message_id)
             ev.sticky_message_id = None
-        embed = self._embed(ev)
+        body, shown = self._panel(ev)
         try:
-            message = await channel.send(embed=embed, view=self._view(ev), allowed_mentions=NO_MENTIONS)
+            message = await channel.send(**body, view=self._view(ev), allowed_mentions=NO_MENTIONS)
+        except discord.Forbidden as exc:
+            if ev.channel_id in self._text_panels:
+                logger.error("Can't post in event channel %s at all: %s", ev.channel_id, exc)
+                self.store.save(ev)
+                return
+            logger.warning("Embeds refused in %s (give the bot Embed Links); posting the panel as text", ev.channel_id)
+            self._text_panels.add(ev.channel_id)
+            await self._repost(ev, channel)
+            return
         except discord.HTTPException:
             logger.exception("Couldn't post event panel in %s", ev.channel_id)
             self.store.save(ev)
@@ -511,9 +679,17 @@ class EventEngine:
         ev.sticky_message_id = message.id
         sticky.since = 0
         sticky.last_post = sticky.last_edit = self._clock()
-        sticky.dirty = False
-        sticky.shown = embed.to_dict()
+        sticky.dirty = sticky.bump = False
+        sticky.shown = shown
         self.store.save(ev)
+
+    def _panel(self, ev: Event) -> tuple[dict, object]:
+        """Message body for the panel, plus a value to tell whether it changed since last shown."""
+        embed = self._embed(ev)
+        if ev.channel_id not in self._text_panels:
+            return {"embed": embed, "content": None}, embed.to_dict()
+        text = panel_text(embed)
+        return {"content": text, "embed": None}, text
 
     def _embed(self, ev: Event) -> discord.Embed:
         panel = FORMATS[ev.format_name].panel(ev)
@@ -543,54 +719,6 @@ class EventEngine:
             return f"at midnight {zone}"
         hour = close.hour % 12 or 12
         return f"at {hour}:{close.minute:02d} {'AM' if close.hour < 12 else 'PM'} {zone}"
-
-    def _is_primary(self, ev: Event) -> bool:
-        # One bot account has one status everywhere, so only the first channel sets it.
-        return bool(self.cfg.channel_ids) and ev.channel_id == self.cfg.channel_ids[0]
-
-    async def _sync_presence(self, ev: Event) -> None:
-        if not self._is_primary(ev):
-            return
-        fmt = FORMATS[ev.format_name]
-        text = fmt.status_line(ev)[:128]
-        new_event = self._presence_for != ev.id
-        if not new_event and (text == self._presence_text
-                              or self._clock() - self._presence_at < STATUS_REFRESH_SECONDS):
-            return
-        self._presence_for, self._presence_text, self._presence_at = ev.id, text, self._clock()
-        try:
-            await self.client.change_presence(activity=discord.CustomActivity(name=text))
-        except Exception as exc:
-            logger.warning("Couldn't set status: %s", exc)
-        if not new_event:
-            return
-        channel = await self._channel(ev.channel_id)
-        guild = getattr(channel, "guild", None)
-        if guild is None:
-            return
-        if "_nick_before" not in ev.state:
-            ev.state["_nick_before"] = guild.me.nick
-            self.store.save(ev)
-        try:
-            await guild.me.edit(nick=fmt.nickname(ev)[:32])
-        except discord.HTTPException as exc:
-            logger.warning("Couldn't change nickname (needs Change Nickname permission): %s", exc)
-
-    async def _clear_presence(self, ev: Event, channel) -> None:
-        if not self._is_primary(ev):
-            return
-        self._presence_for = self._presence_text = None
-        try:
-            await self.client.change_presence(activity=None)
-        except Exception as exc:
-            logger.warning("Couldn't clear status: %s", exc)
-        guild = getattr(channel, "guild", None)
-        if guild is None:
-            return
-        try:
-            await guild.me.edit(nick=ev.state.get("_nick_before"))
-        except discord.HTTPException as exc:
-            logger.warning("Couldn't restore nickname: %s", exc)
 
     async def _channel(self, channel_id: int):
         channel = self.client.get_channel(channel_id)
@@ -634,6 +762,20 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
         else:
             text = "Couldn't start an event. Check the bot logs."
         await interaction.followup.send(text, ephemeral=True)
+
+    @group.command(name="status", description="Privately show what's running, the schedule, the panel and the creature.")
+    async def status(interaction: discord.Interaction) -> None:
+        if interaction.channel_id not in engine.cfg.channel_ids:
+            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+            return
+        await interaction.response.send_message(engine.status_text(interaction.channel_id), ephemeral=True)
+
+    @group.command(name="debug", description="Privately show today's hidden answers (key, secret, weakness).")
+    async def debug(interaction: discord.Interaction) -> None:
+        if interaction.channel_id not in engine.cfg.channel_ids:
+            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+            return
+        await interaction.response.send_message(engine.debug_text(interaction.channel_id), ephemeral=True)
 
     @group.command(name="end", description="End this channel's event now and post the recap.")
     async def end(interaction: discord.Interaction) -> None:

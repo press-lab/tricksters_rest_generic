@@ -8,7 +8,10 @@ from event_engine import format_weight, pick_format
 from event_formats import Event, Incoming, Press, ReactionIn
 from event_hidden_key import HiddenKey, build_clues
 from event_puzzle import SOLVED, SharedPuzzle, scramble, slide
-from event_raid import MAX_HP, WEAKNESS_DAMAGE, RaidBoss
+from event_raid import (
+    HIT_MIN, MAX_HP, MAX_SWINGS, STAGGER_DAMAGE, SWING_REFILL_SECONDS, WEAKNESS_DAMAGE, WINDUP_EVERY,
+    WINDUP_SECONDS, RaidBoss,
+)
 from event_rules import RuleOfTheDay
 from tests.test_events import CHANNEL, PACIFIC, EngineBase, FakeMessage
 
@@ -65,7 +68,26 @@ class HiddenKeyTests(unittest.TestCase):
 
     def test_clues_every_two_hours(self):
         self.assertFalse(self.fmt.on_tick(self.ev, datetime.fromtimestamp(3600, PACIFIC)).changed)
-        self.assertIn("Clue 1/5", self.fmt.on_tick(self.ev, datetime.fromtimestamp(2 * 3600, PACIFIC)).announce)
+        clue = self.fmt.on_tick(self.ev, datetime.fromtimestamp(2 * 3600, PACIFIC))
+        self.assertTrue(clue.bump)
+        self.assertIsNone(clue.announce, "clues stay out of chat")
+        self.assertIn("🆕", dict(self.fmt.panel(self.ev).fields)["🔍 Clues (1/5)"])
+
+
+class AlwaysRoll:
+    """rng stand-in: random() returns a fixed roll, randint returns the low end."""
+
+    def __init__(self, roll):
+        self.roll = roll
+
+    def random(self):
+        return self.roll
+
+    def randint(self, low, high):
+        return low
+
+
+HIT, MISS, CRIT_ROLL = AlwaysRoll(0.9), AlwaysRoll(0.0), AlwaysRoll(0.2)
 
 
 class RaidTests(unittest.TestCase):
@@ -74,47 +96,96 @@ class RaidTests(unittest.TestCase):
         self.ev = event(self.fmt, self.fmt.make_script("Krog", random.Random(0), []))
         self.word = self.ev.script["weakness_words"][0]
 
-    def test_attack_and_cooldown(self):
-        first = self.fmt.on_button(self.ev, Press(1, "Ana", "attack", 100.0), random.Random(0))
-        self.assertTrue(first.outcome.changed)
-        self.assertLess(self.ev.state["hp"], MAX_HP)
-        again = self.fmt.on_button(self.ev, Press(1, "Ana", "attack", 110.0), random.Random(0))
-        self.assertFalse(again.outcome.changed)
-        self.assertIn("Catch your breath", again.private)
+    def press(self, uid, action, at, rng=HIT):
+        return self.fmt.on_button(self.ev, Press(uid, f"P{uid}", action, at), rng)
+
+    def test_rolls_hit_miss_crit(self):
+        self.press(1, "attack", 10.0, HIT)
+        self.assertEqual(self.ev.state["hp"], MAX_HP - HIT_MIN)
+        self.press(2, "attack", 11.0, MISS)
+        self.assertEqual(self.ev.state["hp"], MAX_HP - HIT_MIN, "a miss does nothing")
+        self.press(3, "attack", 12.0, CRIT_ROLL)
+        self.assertEqual(self.ev.state["hp"], MAX_HP - 3 * HIT_MIN, "a crit doubles")
+        self.assertIn("missed", "\n".join(self.ev.state["log"]))
+
+    def test_swings_run_out_and_refill(self):
+        for i in range(MAX_SWINGS):
+            self.assertIsNone(self.press(1, "attack", 10.0 + i).private, "successful swings stay quiet")
+        out = self.press(1, "attack", 20.0)
+        self.assertIn("Out of swings", out.private)
+        hp = self.ev.state["hp"]
+        self.press(1, "attack", 10.0 + SWING_REFILL_SECONDS + 1)
+        self.assertLess(self.ev.state["hp"], hp, "a swing refilled after 10 minutes")
+
+    def test_counterattack_blocked_by_defenders(self):
+        for i in range(WINDUP_EVERY):
+            result = self.press(i + 1, "attack", 100.0 + i)
+        self.assertTrue(result.outcome.bump, "a wind-up moves the panel to the bottom")
+        windup = self.ev.state["windup"]
+        self.assertEqual(windup["needed"], 2)
+        self.assertIn("defend", [b.action for b in self.fmt.buttons(self.ev)])
+        hp = self.ev.state["hp"]
+        self.press(9, "defend", 110.0)
+        self.assertIsNotNone(self.ev.state["windup"], "one defender isn't enough")
+        self.press(8, "defend", 111.0)
+        self.assertIsNone(self.ev.state["windup"])
+        self.assertEqual(self.ev.state["hp"], hp - STAGGER_DAMAGE, "blocking staggers it")
+
+    def test_counterattack_knocks_out_and_revive(self):
+        for i in range(WINDUP_EVERY):
+            self.press(i % 3 + 1, "attack", 100.0 + i)
+        targets = list(self.ev.state["windup"]["targets"])
+        self.fmt.on_tick(self.ev, datetime.fromtimestamp(100.0 + WINDUP_SECONDS + 5, PACIFIC))
+        self.assertIsNone(self.ev.state["windup"])
+        later = 100.0 + WINDUP_SECONDS + 10
+        out = self.press(int(targets[0]), "attack", later)
+        self.assertIn("knocked out", out.private)
+        self.assertIn("revive", [b.action for b in self.fmt.buttons(self.ev)])
+        self.press(42, "revive", later + 1)
+        self.assertTrue(any(self.ev.state["players"][t]["ko_until"] == 0 for t in targets))
+
+    def test_enrage_at_half(self):
+        self.ev.state["hp"] = MAX_HP // 2 + 5
+        out = self.press(1, "attack", 10.0)
+        self.assertTrue(self.ev.state["enraged"])
+        self.assertIn(self.ev.script["enrage"], out.outcome.say)
+        self.assertIn("ENRAGED", self.fmt.panel(self.ev).description)
 
     def test_weakness_crit_once_each(self):
         out = self.fmt.on_message(self.ev, Incoming(1, "Ana", f"what about {self.word}?", 5.0))
         self.assertEqual(out.react, "💥")
-        self.assertIn("found", out.announce)
+        self.assertIsNone(out.announce, "the weakness goes in the battle log, not chat")
+        self.assertIn("weakness", "\n".join(self.ev.state["log"]))
         self.assertEqual(self.ev.state["hp"], MAX_HP - WEAKNESS_DAMAGE)
         self.assertFalse(self.fmt.on_message(self.ev, Incoming(1, "Ana", self.word, 6.0)).changed)
-        second = self.fmt.on_message(self.ev, Incoming(2, "Ben", self.word, 7.0))
-        self.assertEqual(second.react, "💥")
-        self.assertIsNone(second.announce)
+        self.assertEqual(self.fmt.on_message(self.ev, Incoming(2, "Ben", self.word, 7.0)).react, "💥")
 
     def test_defeat(self):
         self.ev.state["hp"] = 5
-        result = self.fmt.on_button(self.ev, Press(1, "Ana", "attack", 100.0), random.Random(0))
+        self.ev.state["enraged"] = True
+        result = self.press(1, "attack", 100.0)
         self.assertEqual(self.ev.state["hp"], 0)
         self.assertIn("final blow", result.outcome.say)
         self.assertEqual(self.fmt.buttons(self.ev), ())
         self.assertIn("defeated", self.fmt.recap(self.ev))
 
-    def test_heals_when_ignored_and_drops_clues(self):
+    def test_heals_when_ignored_and_clues_on_panel(self):
         self.ev.state["hp"] = 300
-        out = self.fmt.on_tick(self.ev, datetime.fromtimestamp(3600 + 1, PACIFIC))
-        self.assertTrue(out.changed)
+        self.assertTrue(self.fmt.on_tick(self.ev, datetime.fromtimestamp(3600 + 1, PACIFIC)).changed)
         self.assertGreater(self.ev.state["hp"], 300)
         clue = self.fmt.on_tick(self.ev, datetime.fromtimestamp(3 * 3600 + 1, PACIFIC))
-        self.assertIn("Weakness clue 1/2", clue.announce)
+        self.assertIsNone(clue.announce)
+        self.assertEqual(self.ev.state["clues_shown"], 1)
 
     def test_ai_boss_validated(self):
         base = self.fmt.make_script("Krog", random.Random(0), [])
         data = {"boss": "Sir Moth", "emoji": "🦋", "description": "A moth in armor.", "weakness": "lamps",
                 "weakness_words": ["lamp", "lamps", "lantern", "candle"],
                 "clues": ["It stares at ceilings.", "It circles anything bright."],
-                "taunts": ["Flutter.", "Dust everywhere."], "speech": "Moth incoming.",
+                "taunts": ["Flutter.", "Dust everywhere."], "attacks": ["wing gust", "dust cloud"],
+                "speech": "Moth incoming.", "enrage": "It's furious now.",
                 "victory": "Squashed.", "escape": "It flew off."}
+        self.assertEqual(self.fmt.apply_ai(base, data)["attacks"], ["WING GUST", "DUST CLOUD"])
         self.assertEqual(self.fmt.apply_ai(base, data)["boss"], "Sir Moth")
         with self.assertRaises(ValueError):
             self.fmt.apply_ai(base, {**data, "clues": ["It loves a lamp.", "Candles!"]})
@@ -140,7 +211,8 @@ class PuzzleTests(unittest.TestCase):
         ev = event(fmt, {"board": SOLVED[:], "speech": "go"})
         slide(ev.state["board"], "right")
         result = fmt.on_button(ev, Press(1, "Ana", "left", 10.0), random.Random(0))
-        self.assertIn("Solved", result.outcome.announce)
+        self.assertIsNone(result.outcome.announce, "solving shows on the panel, not in chat")
+        self.assertIn("Solved", fmt.panel(ev).description)
         self.assertEqual(fmt.buttons(ev), ())
         self.assertIn("Solved", fmt.recap(ev))
 
@@ -149,7 +221,9 @@ class PuzzleTests(unittest.TestCase):
         ev = event(fmt, {"board": scramble(random.Random(2)), "speech": "go"})
         moves = [m for m in ("up", "down", "left", "right") if slide(ev.state["board"][:], m)]
         self.assertTrue(fmt.on_button(ev, Press(1, "Ana", moves[0], 10.0), random.Random(0)).outcome.changed)
-        self.assertIn("Easy", fmt.on_button(ev, Press(1, "Ana", moves[0], 10.5), random.Random(0)).private)
+        mashed = fmt.on_button(ev, Press(1, "Ana", moves[0], 10.5), random.Random(0))
+        self.assertFalse(mashed.outcome.changed)
+        self.assertIsNone(mashed.private, "mashing is ignored silently")
 
 
 class CreatureTests(unittest.TestCase):
@@ -169,7 +243,9 @@ class CreatureTests(unittest.TestCase):
         creature.on_message(self.pet, Incoming(2, "Ben", "gm"), 10)
         self.assertFalse(creature.on_message(self.pet, Incoming(3, "Cat", "good morning"), 13).changed, "too late")
         done = creature.on_message(self.pet, Incoming(3, "Cat", "Morning all"), 11)
-        self.assertIn("is happy", done.announce)
+        self.assertIsNone(done.announce)
+        self.assertTrue(done.react and done.bump)
+        self.assertIn("Thanks, Cat", creature.panel_field(self.pet)[1])
 
     def test_named_needs_require_the_name(self):
         self.set_need("fed")
@@ -212,7 +288,7 @@ class FakeResponse:
         self.edited = None
         self.private = None
 
-    async def edit_message(self, embed=None, view=None):
+    async def edit_message(self, content=None, embed=None, view=None):
         self.edited = (embed, view)
 
     async def send_message(self, text, ephemeral=False):
@@ -243,15 +319,51 @@ class EngineFeatureTests(EngineBase):
         self.now = self.now.replace(hour=10)
         ev = await self.engine.start_now(CHANNEL, "raid_boss")
         self.assertIsNotNone(self.channel.views[-1], "panel has an Attack button")
-        inter = self.interaction("attack", ev.sticky_message_id)
-        self.assertTrue(await self.engine.handle_interaction(inter))
-        self.assertIsNotNone(inter.response.edited)
-        self.assertIn("You hit", inter.followup.sent[0])
-        self.assertLess(ev.state["hp"], 500)
+        chat_before = [s for s in self.channel.sent if isinstance(s, str)]
+        presses = []
+        for _ in range(5):
+            inter = self.interaction("attack", ev.sticky_message_id)
+            self.assertTrue(await self.engine.handle_interaction(inter))
+            presses.append(inter)
+        self.assertIsNotNone(presses[0].response.edited, "the panel updates in place")
+        self.assertEqual(presses[0].followup.sent, [], "successful swings send nothing private")
+        self.assertIn("Out of swings", presses[3].followup.sent[0])
+        self.assertEqual(presses[4].followup.sent, [], "repeat warnings are held back")
+        self.assertLess(ev.state["hp"], 600)
+        self.assertEqual([s for s in self.channel.sent if isinstance(s, str)], chat_before, "no chat messages")
 
-        cooldown = self.interaction("attack", ev.sticky_message_id)
-        await self.engine.handle_interaction(cooldown)
-        self.assertIn("Catch your breath", cooldown.response.private)
+    async def test_status_through_the_day(self):
+        early = self.engine.status_text(CHANNEL)
+        self.assertIn("closed now", early)
+        self.assertIn("next one starts at 9:00 AM", early)
+
+        self.now = self.now.replace(hour=10)
+        self.assertIn("should start within", self.engine.status_text(CHANNEL))
+
+        ev = await self.engine.start_now(CHANNEL, "raid_boss")
+        running = self.engine.status_text(CHANNEL)
+        self.assertIn("**Running:** Raid boss", running)
+        self.assertIn(f"https://discord.com/channels/42/{CHANNEL}/{ev.sticky_message_id}", running)
+        self.assertIn("Creature:", running)
+        self.assertIn("Recent events", running)
+
+        await self.engine.end_now(CHANNEL)
+        ended = self.engine.status_text(CHANNEL)
+        self.assertIn("already ended", ended)
+        self.assertIn("/event start", ended)
+
+    async def test_debug_for_every_format(self):
+        from event_engine import FORMATS
+        self.assertIn("No event", self.engine.debug_text(CHANNEL))
+        self.now = self.now.replace(hour=10)
+        for name in FORMATS:
+            if name == "hidden_key":
+                continue
+            await self.engine.start_now(CHANNEL, name)
+            text = self.engine.debug_text(CHANNEL)
+            self.assertIn(FORMATS[name].label, text)
+            self.assertIn("Creature:", text)
+        self.assertIn("Weakness", (await self.engine.start_now(CHANNEL, "raid_boss")) and self.engine.debug_text(CHANNEL))
 
     async def test_other_buttons_are_ignored(self):
         inter = self.interaction("x", 1)
@@ -269,6 +381,9 @@ class EngineFeatureTests(EngineBase):
         ev = await self.engine.start_now(CHANNEL, "hidden_key")
         self.assertIn(ev.script["key"], range(700, 712))
         self.assertTrue(ev.script["jump"].startswith("https://discord.com/channels/42/"))
+        debug = self.engine.debug_text(CHANNEL)
+        self.assertIn(f"https://discord.com/channels/42/{CHANNEL}/{ev.script['key']}", debug)
+        self.assertIn("Not found yet", debug)
         await self.engine.handle_reaction(CHANNEL, ev.script["key"], 5, "Ana", "🔑")
         self.assertEqual(ev.state["found_by"], "Ana")
         self.assertTrue(any(isinstance(s, str) and "found the key" in s for s in self.channel.sent))
@@ -285,7 +400,7 @@ class EngineFeatureTests(EngineBase):
         for uid in (1, 2, 3):
             await self.say(uid, "good morning")
         self.assertTrue(pet["today"]["done"])
-        self.assertTrue(any(isinstance(s, str) and "is happy" in s for s in self.channel.sent))
+        self.assertFalse(any(isinstance(s, str) and "happy" in s for s in self.channel.sent), "no chat message")
         self.now = datetime(2026, 10, 25, 0, 5, tzinfo=PACIFIC)
         await self.engine.tick(CHANNEL)
         self.assertIn("evolved", self.channel.sent[-1])

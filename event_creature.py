@@ -35,8 +35,8 @@ class Need:
     text: str  # {name}, {goal} are filled in
 
     def describe(self, name: str) -> str:
-        when = "before noon" if self.deadline_hour == 12 else "today"
-        return self.text.format(name=name, goal=self.goal) + f" ({when})"
+        when = " before noon" if self.deadline_hour == 12 else ""
+        return self.text.format(name=name, goal=self.goal) + when
 
 
 NEEDS: tuple[Need, ...] = (
@@ -95,7 +95,8 @@ def on_message(state: dict, msg: Incoming, local_hour: int) -> Outcome:
     today["done"] = True
     state["mood"] = "happy"
     emoji, _ = stage(state)
-    return Outcome(changed=True, react=emoji, announce=f"{emoji} **{state['name']}** is happy! Thanks, {msg.author_name}.")
+    today["thanked"] = msg.author_name
+    return Outcome(changed=True, react=emoji, bump=True)
 
 
 def end_day(state: dict) -> str | None:
@@ -129,7 +130,8 @@ def panel_field(state: dict) -> tuple[str, str]:
     if today:
         need = NEEDS_BY_ID[today["need"]]
         if today["done"]:
-            lines.append("Today's need is met. 💚")
+            thanks = f" Thanks, {today['thanked']}!" if today.get("thanked") else ""
+            lines.append(f"Today's need is met. 💚{thanks}")
         else:
             lines.append(f"{state['name']} {need.describe(state['name'])}: {today['progress']}/{need.goal}")
     return title, "\n".join(lines)

@@ -10,13 +10,15 @@ import random
 import re
 from datetime import datetime
 
-from event_formats import Event, Format, Incoming, Outcome, Panel, clean_line, clean_list, due_count, trim_profile
+from event_formats import (
+    Event, Format, Incoming, Outcome, Panel, clean_line, clean_list, clue_list, due_count, trim_profile,
+)
 
 CLUE_INTERVAL_SECONDS = 3 * 3600
-MAX_UNPROMPTED_TALKS = 4
-TALK_AFTER_MESSAGES = 8
-TALK_COOLDOWN_SECONDS = 20 * 60
-SIGNATURE_REACT_EVERY = 7
+MAX_UNPROMPTED_TALKS = 3
+TALK_AFTER_MESSAGES = 12
+TALK_COOLDOWN_SECONDS = 45 * 60
+SIGNATURE_REACT_EVERY = 12
 GIFT = "🎁"
 COLOR = 0x0CA678
 _RECENT_SECRETS_AVOIDED = 10
@@ -94,9 +96,18 @@ def secret_pattern(words: list[str], loose: bool = False) -> re.Pattern:
 class Visitor(Format):
     name = "visitor"
     label = "The Visitor"
+    host_role = "wander the channel all day chatting with people, secretly hoping someone brings up the one thing they love"
 
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("finders", {})) + ev.state.get("talks", 0)
+
+    def debug(self, ev: Event) -> str:
+        script, state = ev.script, ev.state
+        return (
+            f"🎁 Secret: **{script['secret']}**\nWords that count: {', '.join(script['secret_words'])}\n"
+            f"{len(state['finders'])} gift(s) given, {state['talks']}/{MAX_UNPROMPTED_TALKS} unprompted comments, "
+            f"{state['clues_shown']}/{len(script['clues'])} clues shown."
+        )
 
     def make_script(self, host: str, rng: random.Random, recent_scripts: list[dict], prep: dict | None = None) -> dict:
         recent = {s.get("secret") for s in recent_scripts[:_RECENT_SECRETS_AVOIDED]}
@@ -201,8 +212,7 @@ class Visitor(Format):
         if state["clues_shown"] >= due:
             return Outcome()
         state["clues_shown"] += 1
-        clue = clues[state["clues_shown"] - 1]
-        return Outcome(changed=True, announce=f"🔍 **Clue {state['clues_shown']}/{len(clues)}:** {clue}")
+        return Outcome(changed=True, bump=True)
 
     def character_context(self, ev: Event, character: str) -> str:
         script = ev.script
@@ -222,9 +232,8 @@ class Visitor(Format):
             f"{ev.host} secretly loves something. Bring it up in chat and they'll give you a gift {GIFT}\n"
             f"Talk to them by mentioning the bot with **{ev.host}** in your message."
         )
-        shown = script["clues"][: state["clues_shown"]]
-        clue_text = "\n".join(f"{i}. {c}" for i, c in enumerate(shown, 1)) or "None yet. One every few hours."
-        fields = [("🔍 Clues", clue_text)]
+        clue_text = clue_list(script["clues"], state["clues_shown"], "None yet. One every three hours.")
+        fields = [(f"🔍 Clues ({state['clues_shown']}/{len(script['clues'])})", clue_text)]
         if state["finders"]:
             lines = [
                 f"{'⭐ ' if uid == state['first'] else ''}**{f['name']}**: {f['gift']}"
@@ -232,12 +241,6 @@ class Visitor(Format):
             ]
             fields.append((f"{GIFT} Gifts given", "\n".join(lines)))
         return Panel(f"{script['emoji']} {ev.host} is visiting", description, COLOR, tuple(fields))
-
-    def status_line(self, ev: Event) -> str:
-        return f"{ev.script['emoji']} {ev.host} is visiting: {ev.script['mood']}"
-
-    def nickname(self, ev: Event) -> str:
-        return f"{ev.script['emoji']} {ev.host}"
 
     def recap(self, ev: Event) -> str:
         script, state = ev.script, ev.state

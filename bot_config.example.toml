@@ -93,5 +93,4 @@ close_time = ""                    # blank = runs until midnight
 database_file = "events.sqlite3"
 sticky_min_messages = 6            # repost the panel at the bottom after this many messages...
 sticky_cooldown_seconds = 120      # ...but no more often than this
-host_cooldown_days = 7             # a character can't host again within this many days
 creature = true                    # a channel pet with a daily need that grows over weeks

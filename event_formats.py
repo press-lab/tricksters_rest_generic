@@ -47,6 +47,8 @@ class Outcome:
     improvise: str | None = None
     # Send say/improvise as a reply to the triggering message.
     reply: bool = False
+    # Move the panel to the bottom of the channel now (something urgent is on it).
+    bump: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,8 @@ class ReactionIn:
 class Format:
     name: str = ""
     label: str = ""
+    # What the day's one-off guest does in this format; shapes the character the AI invents.
+    host_role: str = "host a game in the channel for the day"
     # Engine fetches yesterday's messages into prep["history"] before make_script.
     needs_history: bool = False
 
@@ -112,6 +116,10 @@ class Format:
     def engagement(self, ev: Event) -> int:
         """How many people took part; feeds how often this format gets picked."""
         return 0
+
+    def debug(self, ev: Event) -> str:
+        """The hidden answers, for admins testing the event."""
+        return "Nothing hidden in this format."
 
     def ai_prompt(self, host: str, profile: str, script: dict, recent_scripts: list[dict]) -> str | None:
         return None
@@ -137,12 +145,6 @@ class Format:
 
     def panel(self, ev: Event) -> Panel:
         raise NotImplementedError
-
-    def status_line(self, ev: Event) -> str:
-        raise NotImplementedError
-
-    def nickname(self, ev: Event) -> str:
-        return ev.host
 
     def recap(self, ev: Event) -> str:
         raise NotImplementedError
@@ -182,6 +184,12 @@ def clean_list(value, item_len: int, min_items: int, max_items: int) -> list[str
     if len(items) < min_items:
         raise ValueError(f"need at least {min_items} items")
     return items[:max_items]
+
+
+def clue_list(clues: list[str], shown: int, empty: str) -> str:
+    """Revealed clues for a panel, newest marked, so a new clue is visible without a chat message."""
+    lines = [f"{i}. {c}{' 🆕' if i == shown else ''}" for i, c in enumerate(clues[:shown], 1)]
+    return "\n".join(lines) or empty
 
 
 def due_count(started: float, now: datetime, interval_seconds: float, total: int) -> int:

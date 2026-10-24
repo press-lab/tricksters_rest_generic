@@ -11,7 +11,7 @@ import re
 from datetime import datetime
 
 from event_formats import (
-    Event, Format, Outcome, Panel, ReactionIn, clean_line, due_count, speech_prompt,
+    Event, Format, Outcome, Panel, ReactionIn, clean_line, clue_list, due_count, speech_prompt,
 )
 
 KEY = "🔑"
@@ -52,6 +52,7 @@ def build_clues(message: dict) -> list[str]:
 class HiddenKey(Format):
     name = "hidden_key"
     label = "Hidden key"
+    host_role = "hide a key on one of yesterday's chat messages overnight and tease everyone hunting for it"
     needs_history = True
 
     def available(self, prep: dict) -> bool:
@@ -89,6 +90,17 @@ class HiddenKey(Format):
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("guesses", {}))
 
+    def debug(self, ev: Event) -> str:
+        script, state = ev.script, ev.state
+        link = f"{script['jump'].rsplit('/', 1)[0]}/{script['key']}" if script.get("jump") else f"message ID {script['key']}"
+        found = f"Found by **{state['found_by']}**." if state["found_by"] else "Not found yet."
+        return (
+            f"🔑 Key is on **{script['author']}**'s message: {link}\n> {script['excerpt']}\n"
+            f"{found} {len(state['guesses'])} hunter(s), {len(state['eliminated'])} ruled out, "
+            f"{state['clues_shown']}/{len(script['clues'])} clues shown, "
+            f"{len(script['candidates'])} candidate messages."
+        )
+
     def opening(self, ev: Event) -> str:
         return ev.script["speech"]
 
@@ -118,9 +130,7 @@ class HiddenKey(Format):
         if state["found_by"] or state["clues_shown"] >= due_count(state["started"], now, CLUE_INTERVAL_SECONDS, len(clues)):
             return Outcome()
         state["clues_shown"] += 1
-        return Outcome(changed=True, announce=(
-            f"{KEY} **Clue {state['clues_shown']}/{len(clues)}:** {clues[state['clues_shown'] - 1]}"
-        ))
+        return Outcome(changed=True, bump=True)
 
     def character_context(self, ev: Event, character: str) -> str:
         if character == ev.host:
@@ -139,20 +149,11 @@ class HiddenKey(Format):
                 f"Overnight, {ev.host} hid a key on one of {where} in this channel.\n"
                 f"React {KEY} to a message to guess. {GUESSES_EACH} guesses each. A {WRONG} means it's not there."
             )
-        shown = script["clues"][: state["clues_shown"]]
-        clue_text = "\n".join(f"{i}. {c}" for i, c in enumerate(shown, 1)) or "None yet. One every two hours."
-        fields = [("🔍 Clues", clue_text)]
+        clue_text = clue_list(script["clues"], state["clues_shown"], "None yet. One every two hours.")
+        fields = [(f"🔍 Clues ({state['clues_shown']}/{len(script['clues'])})", clue_text)]
         if state["guesses"]:
             fields.append(("Hunt so far", f"{len(state['guesses'])} hunter(s), {len(state['eliminated'])} message(s) ruled out"))
         return Panel(f"{KEY} Hidden key", description, COLOR, tuple(fields))
-
-    def status_line(self, ev: Event) -> str:
-        if ev.state["found_by"]:
-            return f"{KEY} {ev.state['found_by']} found the key"
-        return f"{KEY} hid something in yesterday's chat"
-
-    def nickname(self, ev: Event) -> str:
-        return f"{KEY} {ev.host}"
 
     def recap(self, ev: Event) -> str:
         state, script = ev.state, ev.script

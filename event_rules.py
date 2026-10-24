@@ -72,9 +72,15 @@ _RECENT_RULES_AVOIDED = 5
 class RuleOfTheDay(Format):
     name = "rule_of_the_day"
     label = "Rule of the day"
+    host_role = "declare one silly rule everyone must follow all day, and judge who breaks it"
 
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("players", {}))
+
+    def debug(self, ev: Event) -> str:
+        rule = RULES_BY_ID[ev.script["rule"]]
+        return (f"{rule.emoji} Rule `{rule.id}`: {rule.text}\n"
+                f"{len(ev.state['players'])} player(s), {ev.state['kept']} kept, {ev.state['broke']} broke.")
 
     def make_script(self, host: str, rng: random.Random, recent_scripts: list[dict], prep: dict | None = None) -> dict:
         recent = {s.get("rule") for s in recent_scripts[:_RECENT_RULES_AVOIDED]}
@@ -146,13 +152,6 @@ class RuleOfTheDay(Format):
             + f"Break it and you get a {rule.emoji}."
         )
         return Panel(f"{rule.emoji} Rule of the day: {rule.title}", description, rule.color, tuple(fields))
-
-    def status_line(self, ev: Event) -> str:
-        rule = RULES_BY_ID[ev.script["rule"]]
-        return f"{rule.emoji} Today's rule: {rule.text}"
-
-    def nickname(self, ev: Event) -> str:
-        return f"{RULES_BY_ID[ev.script['rule']].emoji} {ev.host}"
 
     def recap(self, ev: Event) -> str:
         rule = RULES_BY_ID[ev.script["rule"]]

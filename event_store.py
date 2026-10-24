@@ -63,6 +63,17 @@ class EventStore:
             ).fetchall()
         return [_event(r) for r in rows]
 
+    def started_at(self, event_id: int) -> float:
+        with self._lock:
+            row = self._db.execute("SELECT started_at FROM events WHERE id = ?", (event_id,)).fetchone()
+        return row["started_at"] if row else 0.0
+
+    def all_hosts(self) -> set[str]:
+        """Every guest name ever used, lowercased, so no guest is ever repeated."""
+        with self._lock:
+            rows = self._db.execute("SELECT DISTINCT host FROM events").fetchall()
+        return {r["host"].lower() for r in rows}
+
     def save(self, ev: Event) -> None:
         with self._lock, self._db:
             self._db.execute(

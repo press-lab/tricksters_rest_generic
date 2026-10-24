@@ -8,7 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from event_engine import EventEngine, EventsConfig, in_window, pick_host
+import discord
+
+from event_cast import apply_cast, fallback_character
+from event_engine import EventEngine, EventsConfig, in_window
 from event_formats import Event, Incoming
 from event_rules import RULES_BY_ID, RuleOfTheDay, _text
 from event_store import EventStore
@@ -16,6 +19,12 @@ from event_visitor import FALLBACK_SECRETS, Visitor
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 CHANNEL = 1512294453921058846
+GUEST = {
+    "name": "Grumbleton", "title": "Keeper of Lost Socks", "emoji": "🧦",
+    "concept": "A tiny grump who guards every sock the dryer ever ate.",
+    "personality": "Suspicious of laundry. Secretly sentimental.", "voice": "Mutters, then shouts.",
+    "catchphrase": "Not MY sock.",
+}
 
 
 def check(rule_id: str, content: str, repeat: bool = False):
@@ -105,11 +114,26 @@ class SchedulingTests(unittest.TestCase):
         self.assertTrue(in_window(datetime(2026, 10, 24, 9, 0), cfg))
         self.assertTrue(in_window(datetime(2026, 10, 24, 23, 59), cfg))
 
-    def test_host_cooldown(self):
-        recent = [SimpleNamespace(host="Krog"), SimpleNamespace(host="Vixara")]
-        for seed in range(20):
-            self.assertEqual(pick_host(["Krog", "Vixara", "Corvin"], recent, random.Random(seed), 7), "Corvin")
-        self.assertIn(pick_host(["Krog"], recent, random.Random(0), 7), {"Krog"})
+class GuestTests(unittest.TestCase):
+    def test_backup_guests_never_reuse_names(self):
+        used = set()
+        rng = random.Random(0)
+        for _ in range(100):
+            guest = fallback_character(rng, used)
+            self.assertNotIn(guest["name"].lower(), used)
+            self.assertIn(guest["name"], guest["profile"])
+            used.add(guest["name"].lower())
+
+    def test_ai_guest_validated(self):
+        guest = apply_cast(dict(GUEST), set())
+        self.assertEqual(guest["source"], "ai")
+        self.assertIn("Keeper of Lost Socks", guest["profile"])
+        with self.assertRaises(ValueError):
+            apply_cast(dict(GUEST), {"grumbleton"})
+        with self.assertRaises(ValueError):
+            apply_cast({**GUEST, "name": "Two Words"}, set())
+        with self.assertRaises(ValueError):
+            apply_cast({**GUEST, "emoji": "sock"}, set())
 
 
 class FakeMessage:
@@ -123,7 +147,7 @@ class FakeMessage:
     async def delete(self):
         self.channel.deleted.append(self.id)
 
-    async def edit(self, embed=None, view=None):
+    async def edit(self, content=None, embed=None, view=None):
         self.channel.edits.append(self.id)
 
     async def add_reaction(self, emoji):
@@ -147,9 +171,12 @@ class FakeChannel:
         self.deleted = []
         self.edits = []
         self.past = []
+        self.refuse_embeds = False
         self._next_id = 1000
 
     async def send(self, content=None, embed=None, allowed_mentions=None, reference=None, view=None):
+        if embed is not None and self.refuse_embeds:
+            raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Permissions")
         self._next_id += 1
         self.sent.append(content if embed is None else embed)
         if embed is not None:
@@ -183,7 +210,7 @@ class EngineBase(unittest.IsolatedAsyncioTestCase):
         db = Path(self.tmp.name) / "events.sqlite3"
         self.cfg = EventsConfig(
             enabled=True, channel_ids=(CHANNEL,), timezone=PACIFIC, open_time=time(9, 0), close_time=None,
-            database_path=db, sticky_min_messages=3, sticky_cooldown_seconds=60, host_cooldown_days=7,
+            database_path=db, sticky_min_messages=3, sticky_cooldown_seconds=60,
         )
         self.store = EventStore(db)
         self.channel = FakeChannel()
@@ -199,7 +226,7 @@ class EngineBase(unittest.IsolatedAsyncioTestCase):
 
     def make_engine(self):
         return EventEngine(
-            self.client, self.cfg, self.store, hosts=lambda cid: ["Krog"],
+            self.client, self.cfg, self.store, reserved_names=lambda: {"krog"},
             now=lambda: self.now, rng=random.Random(1), clock=lambda: self.clock,
         )
 
@@ -221,8 +248,9 @@ class EngineTests(EngineBase):
         ev = self.engine.active(CHANNEL)
         self.assertIsNotNone(ev)
         self.assertEqual(len(self.channel.sent), 1)
-        self.assertIn("Krog", self.channel.guild.me.nick)
-        self.assertIsNotNone(self.client.activity)
+        self.assertEqual(self.channel.guild.me.nick, "Tricksters", "events never rename the bot")
+        self.assertEqual(self.client.activity, "unset", "events never change the bot's status")
+        self.assertNotEqual(ev.host.lower(), "krog", "regular characters never host")
         first_panel = ev.sticky_message_id
 
         for i in range(3):
@@ -240,7 +268,18 @@ class EngineTests(EngineBase):
         self.assertIsNone(self.engine.active(CHANNEL))
         self.assertTrue(self.channel.sent[-1].startswith("🌙"))
         self.assertEqual(self.channel.guild.me.nick, "Tricksters")
-        self.assertIsNone(self.client.activity)
+
+    async def test_restores_a_nickname_left_by_an_old_version(self):
+        self.now = self.now.replace(hour=10)
+        ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
+        ev.state["_nick_before"] = "Tricksters"
+        self.store.save(ev)
+        self.channel.guild.me.nick = f"❓ {ev.host}"
+        await self.engine.restore_nickname(CHANNEL)
+        self.assertEqual(self.channel.guild.me.nick, "Tricksters")
+        self.channel.guild.me.nick = "Something Else"
+        await self.engine.restore_nickname(CHANNEL)
+        self.assertEqual(self.channel.guild.me.nick, "Something Else", "a nickname set by hand is left alone")
 
     async def test_rule_break_gets_reaction_and_survives_restart(self):
         self.now = self.now.replace(hour=10)
@@ -263,6 +302,16 @@ class EngineTests(EngineBase):
         message = await self.say(99, "Hello", bot=True)
         self.assertEqual(message.reactions, [])
         self.assertEqual(self.engine.active(CHANNEL).state["players"], {})
+
+    async def test_panel_falls_back_to_text_without_embed_permission(self):
+        self.channel.refuse_embeds = True
+        self.now = self.now.replace(hour=10)
+        ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
+        self.assertIsNotNone(ev.sticky_message_id)
+        panel = self.channel.sent[-1]
+        self.assertIsInstance(panel, str)
+        self.assertIn("Rule of the day", panel)
+        self.assertIn(RULES_BY_ID[ev.script["rule"]].text, panel)
 
     async def test_start_now_replaces_event(self):
         self.now = self.now.replace(hour=10)
@@ -338,21 +387,23 @@ class VisitorTests(unittest.TestCase):
     def test_chimes_in_after_enough_chat_and_time(self):
         fmt = Visitor()
         ev = visitor_event()
-        outcomes = [fmt.on_message(ev, Incoming(i, f"u{i}", "just chatting", at=60.0)) for i in range(10)]
+        outcomes = [fmt.on_message(ev, Incoming(i, f"u{i}", "just chatting", at=60.0)) for i in range(14)]
         self.assertFalse(any(o.improvise for o in outcomes), "too soon after arriving")
-        late = fmt.on_message(ev, Incoming(50, "late", "still chatting", at=21 * 60.0))
+        late = fmt.on_message(ev, Incoming(50, "late", "still chatting", at=46 * 60.0))
         self.assertIsNotNone(late.improvise)
         self.assertEqual(ev.state["talks"], 1)
 
     def test_clues_every_three_hours(self):
         fmt = Visitor()
         ev = visitor_event()
-        start = datetime.fromtimestamp(0, PACIFIC)
-        self.assertIsNone(fmt.on_tick(ev, start.replace(hour=start.hour + 2)).announce)
+        self.assertFalse(fmt.on_tick(ev, datetime.fromtimestamp(2 * 3600, PACIFIC)).changed)
         clue = fmt.on_tick(ev, datetime.fromtimestamp(3 * 3600 + 5, PACIFIC))
-        self.assertIn("Clue 1/3", clue.announce)
-        self.assertIsNone(fmt.on_tick(ev, datetime.fromtimestamp(3 * 3600 + 30, PACIFIC)).announce)
-        self.assertIn("Clue 2/3", fmt.on_tick(ev, datetime.fromtimestamp(6 * 3600 + 5, PACIFIC)).announce)
+        self.assertTrue(clue.bump, "a new clue moves the panel to the bottom")
+        self.assertIsNone(clue.announce, "clues stay out of chat")
+        self.assertIn("1. " + ev.script["clues"][0] + " 🆕", dict(fmt.panel(ev).fields)["🔍 Clues (1/3)"])
+        self.assertFalse(fmt.on_tick(ev, datetime.fromtimestamp(3 * 3600 + 30, PACIFIC)).changed)
+        self.assertTrue(fmt.on_tick(ev, datetime.fromtimestamp(6 * 3600 + 5, PACIFIC)).bump)
+        self.assertEqual(ev.state["clues_shown"], 2)
 
     def test_only_host_knows_the_secret(self):
         fmt = Visitor()
@@ -362,42 +413,49 @@ class VisitorTests(unittest.TestCase):
 
 
 class FakeVoice:
-    def __init__(self, written=None, fail=False):
+    def __init__(self, written=None, fail=False, guest=None):
         self.written = written
         self.fail = fail
+        self.guest = guest
         self.said = []
         self.improvised = []
         self.prompts = []
 
-    def profile(self, host):
-        return f"{host} is a rock troll who talks in caps."
-
     async def write(self, prompt):
         self.prompts.append(prompt)
+        if prompt.startswith("Invent a brand-new") and self.guest:
+            return json.dumps(self.guest)
         if self.fail:
             raise RuntimeError("model down")
         return "```json\n" + json.dumps(self.written) + "\n```"
 
-    async def say(self, channel, host, text, reference=None):
-        self.said.append((host, text, reference is not None))
+    async def say(self, channel, guest, text, reference=None):
+        self.said.append((guest["name"], text, reference is not None))
 
-    async def improvise(self, channel, host, instruction, reference=None):
-        self.improvised.append((host, instruction))
+    async def improvise(self, channel, guest, instruction, reference=None):
+        self.improvised.append((guest["name"], instruction))
 
 
 class EngineAITests(EngineBase):
     async def test_ai_written_visitor(self):
-        self.voice = FakeVoice(AI_VISITOR)
+        self.voice = FakeVoice(AI_VISITOR, guest=GUEST)
         self.engine = self.make_engine()
         self.engine.voice = self.voice
         self.now = self.now.replace(hour=10)
         ev = await self.engine.start_now(CHANNEL, "visitor")
+        self.assertEqual(ev.host, "Grumbleton")
+        self.assertEqual(ev.script["character"]["source"], "ai")
         self.assertEqual(ev.script["source"], "ai")
         self.assertEqual(ev.script["secret"], "volcanoes")
-        self.assertIn("rock troll", self.voice.prompts[0])
-        self.assertEqual(self.voice.said[0], ("Krog", "KROG IS HERE. KROG BRING ROCKS.", False))
-        self.assertIn("volcanoes", self.engine.character_context(CHANNEL, "Krog"))
-        self.assertIsNone(self.engine.character_context(999, "Krog"))
+        self.assertIn("Keeper of Lost Socks", self.voice.prompts[1], "script is written for the new guest")
+        self.assertEqual(self.voice.said[0], ("Grumbleton", "KROG IS HERE. KROG BRING ROCKS.", False))
+        self.assertIn("volcanoes", self.engine.character_context(CHANNEL, "Grumbleton"))
+        self.assertIsNone(self.engine.character_context(999, "Grumbleton"))
+        self.assertEqual(self.engine.guest_by_name("grumbleton")["title"], "Keeper of Lost Socks")
+        self.assertEqual(self.engine.guest_in(CHANNEL)["name"], "Grumbleton")
+
+        second = await self.engine.start_now(CHANNEL, "visitor")
+        self.assertNotEqual(second.host, "Grumbleton", "a guest is never used twice")
 
         hit = await self.say(7, "anyone seen a volcano?")
         self.assertEqual(hit.reactions, ["🎁"])
@@ -418,18 +476,24 @@ class EngineAITests(EngineBase):
         self.now = self.now.replace(hour=10)
         await self.engine.start_now(CHANNEL, "visitor")
         self.engine.active(CHANNEL).state["last_talk"] = 0
-        for i in range(8):
+        for i in range(12):
             await self.say(100 + i, "just talking about nothing")
         await asyncio.sleep(0)
         self.assertEqual(len(voice.improvised), 1)
 
-    async def test_clue_posted_on_tick(self):
+    async def test_new_clue_moves_panel_down_without_chat(self):
         self.engine = self.make_engine()
         self.now = self.now.replace(hour=9, minute=30)
-        await self.engine.start_now(CHANNEL, "visitor")
+        ev = await self.engine.start_now(CHANNEL, "visitor")
+        first_panel = ev.sticky_message_id
+        await self.say(5, "hi all")
+        chat_before = [s for s in self.channel.sent if isinstance(s, str)]
         self.now = self.now.replace(hour=12, minute=31)
         await self.engine.tick(CHANNEL)
-        self.assertTrue(any(isinstance(s, str) and "Clue 1/3" in s for s in self.channel.sent))
+        self.assertEqual(ev.state["clues_shown"], 1)
+        self.assertNotEqual(ev.sticky_message_id, first_panel, "panel jumped to the bottom")
+        self.assertIn(first_panel, self.channel.deleted)
+        self.assertEqual([s for s in self.channel.sent if isinstance(s, str)], chat_before, "no chat message")
 
 
 if __name__ == "__main__":
