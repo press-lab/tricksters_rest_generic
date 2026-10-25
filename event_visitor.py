@@ -131,8 +131,8 @@ class Visitor(Format):
             "Reply with only a JSON object with these keys:\n"
             '"secret": the thing, 1-3 words.\n'
             '"secret_words": 8-12 lowercase single words that count as mentioning it. Avoid common everyday words.\n'
-            f'"clues": 3 hints from vague to obvious, written as observations of {host}\'s behavior. '
-            "Never use the secret or any secret word.\n"
+            f'"clues": 5 hints from vague to obvious, written as observations of {host}\'s behavior. '
+            "Never use the secret, any secret word, or any word containing one.\n"
             f'"gifts": 6 odd little items {host} would hand out.\n'
             f'"arrival": what {host} says when arriving, 1-2 sentences in voice. Don\'t reveal the secret.\n'
             f'"mood": a status line about {host} today, under 40 characters.\n'

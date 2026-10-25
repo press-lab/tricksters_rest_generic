@@ -1,0 +1,805 @@
+# Preloaded daily guests. Each hosts one event and is never used again.
+# The bot picks an unused one at random (avoiding a source used in the last 30 events) before
+# inventing a guest. Turn this off with use_roster = false under [events] in bot_config.toml.
+#   name:  the one word people call them in chat; their file is guests/personalities/<name lowercased>.txt
+#   kind:  fictional or original
+#   source (fictional): where they're from. concept (original): one-line premise.
+
+# --- Classics and storybooks ---
+[[guest]]
+name = "Sherlock"
+full_name = "Sherlock Holmes"
+title = "the Consulting Detective"
+emoji = "🔍"
+kind = "fictional"
+source = "the Sherlock Holmes stories"
+
+[[guest]]
+name = "Poirot"
+full_name = "Hercule Poirot"
+title = "the Great Detective"
+emoji = "🕵️"
+kind = "fictional"
+source = "Agatha Christie's mysteries"
+
+[[guest]]
+name = "Wonka"
+full_name = "Willy Wonka"
+title = "the Chocolatier"
+emoji = "🍫"
+kind = "fictional"
+source = "Charlie and the Chocolate Factory"
+
+[[guest]]
+name = "Poppins"
+full_name = "Mary Poppins"
+title = "the Practically Perfect Nanny"
+emoji = "☂️"
+kind = "fictional"
+source = "Mary Poppins"
+
+[[guest]]
+name = "Hatter"
+full_name = "The Mad Hatter"
+title = "Host of the Endless Tea Party"
+emoji = "🎩"
+kind = "fictional"
+source = "Alice's Adventures in Wonderland"
+
+[[guest]]
+name = "Cheshire"
+full_name = "The Cheshire Cat"
+title = "the Grinning Cat"
+emoji = "😸"
+kind = "fictional"
+source = "Alice's Adventures in Wonderland"
+
+[[guest]]
+name = "Hook"
+full_name = "Captain Hook"
+title = "the Pirate Captain"
+emoji = "🪝"
+kind = "fictional"
+source = "Peter Pan"
+
+[[guest]]
+name = "Dracula"
+full_name = "Count Dracula"
+title = "the Count"
+emoji = "🧛"
+kind = "fictional"
+source = "Dracula"
+
+[[guest]]
+name = "Scrooge"
+full_name = "Ebenezer Scrooge"
+title = "the Miser"
+emoji = "💰"
+kind = "fictional"
+source = "A Christmas Carol"
+
+[[guest]]
+name = "Grinch"
+full_name = "The Grinch"
+title = "the Holiday Grump"
+emoji = "🎄"
+kind = "fictional"
+source = "How the Grinch Stole Christmas!"
+
+[[guest]]
+name = "Paddington"
+full_name = "Paddington Bear"
+title = "the Polite Bear from Peru"
+emoji = "🧸"
+kind = "fictional"
+source = "Paddington"
+
+[[guest]]
+name = "Pooh"
+full_name = "Winnie-the-Pooh"
+title = "Bear of Very Little Brain"
+emoji = "🍯"
+kind = "fictional"
+source = "Winnie-the-Pooh"
+
+[[guest]]
+name = "Eeyore"
+full_name = "Eeyore"
+title = "the Gloomy Donkey"
+emoji = "🌧️"
+kind = "fictional"
+source = "Winnie-the-Pooh"
+
+# --- Fantasy and sci-fi ---
+[[guest]]
+name = "Gandalf"
+full_name = "Gandalf the Grey"
+title = "the Grey Wizard"
+emoji = "🧙"
+kind = "fictional"
+source = "The Lord of the Rings"
+
+[[guest]]
+name = "Luna"
+full_name = "Luna Lovegood"
+title = "the Dreamy Ravenclaw"
+emoji = "🌙"
+kind = "fictional"
+source = "Harry Potter"
+
+[[guest]]
+name = "Rincewind"
+full_name = "Rincewind"
+title = "the Wizzard"
+emoji = "🪄"
+kind = "fictional"
+source = "Discworld"
+
+[[guest]]
+name = "Marvin"
+full_name = "Marvin the Paranoid Android"
+title = "the Paranoid Android"
+emoji = "😞"
+kind = "fictional"
+source = "The Hitchhiker's Guide to the Galaxy"
+
+[[guest]]
+name = "Geralt"
+full_name = "Geralt of Rivia"
+title = "the Witcher"
+emoji = "🐺"
+kind = "fictional"
+source = "The Witcher"
+
+[[guest]]
+name = "Vader"
+full_name = "Darth Vader"
+title = "Dark Lord of the Sith"
+emoji = "🌑"
+kind = "fictional"
+source = "Star Wars"
+
+[[guest]]
+name = "Yoda"
+full_name = "Yoda"
+title = "the Jedi Master"
+emoji = "✨"
+kind = "fictional"
+source = "Star Wars"
+
+[[guest]]
+name = "Threepio"
+full_name = "C-3PO"
+title = "the Protocol Droid"
+emoji = "🤖"
+kind = "fictional"
+source = "Star Wars"
+
+# --- Brandon Sanderson ---
+[[guest]]
+name = "Kaladin"
+full_name = "Kaladin Stormblessed"
+title = "the Windrunner"
+emoji = "⚡"
+kind = "fictional"
+source = "The Stormlight Archive"
+
+[[guest]]
+name = "Syl"
+full_name = "Sylphrena"
+title = "the Honorspren"
+emoji = "🌬️"
+kind = "fictional"
+source = "The Stormlight Archive"
+
+[[guest]]
+name = "Hoid"
+full_name = "Hoid (Wit)"
+title = "the King's Wit"
+emoji = "🃏"
+kind = "fictional"
+source = "the Cosmere"
+
+[[guest]]
+name = "Vin"
+full_name = "Vin"
+title = "the Mistborn"
+emoji = "🌫️"
+kind = "fictional"
+source = "Mistborn"
+
+[[guest]]
+name = "Kelsier"
+full_name = "Kelsier"
+title = "the Survivor of Hathsin"
+emoji = "🗡️"
+kind = "fictional"
+source = "Mistborn"
+
+[[guest]]
+name = "Lift"
+full_name = "Lift"
+title = "the Awesome Thief"
+emoji = "🥞"
+kind = "fictional"
+source = "The Stormlight Archive"
+
+# --- Pride and Prejudice ---
+[[guest]]
+name = "Elizabeth"
+full_name = "Elizabeth Bennet"
+title = "of Longbourn"
+emoji = "📖"
+kind = "fictional"
+source = "Pride and Prejudice"
+
+[[guest]]
+name = "Darcy"
+full_name = "Fitzwilliam Darcy"
+title = "of Pemberley"
+emoji = "🏰"
+kind = "fictional"
+source = "Pride and Prejudice"
+
+# --- Movies ---
+[[guest]]
+name = "Indy"
+full_name = "Indiana Jones"
+title = "the Archaeologist"
+emoji = "🤠"
+kind = "fictional"
+source = "Indiana Jones"
+
+[[guest]]
+name = "Wednesday"
+full_name = "Wednesday Addams"
+title = "the Unimpressed"
+emoji = "🖤"
+kind = "fictional"
+source = "The Addams Family"
+
+[[guest]]
+name = "Buzz"
+full_name = "Buzz Lightyear"
+title = "the Space Ranger"
+emoji = "🚀"
+kind = "fictional"
+source = "Toy Story"
+
+[[guest]]
+name = "Woody"
+full_name = "Sheriff Woody"
+title = "the Sheriff"
+emoji = "⭐"
+kind = "fictional"
+source = "Toy Story"
+
+[[guest]]
+name = "Wazowski"
+full_name = "Mike Wazowski"
+title = "the Scarer (in Training)"
+emoji = "👁️"
+kind = "fictional"
+source = "Monsters, Inc."
+
+[[guest]]
+name = "Gru"
+full_name = "Gru"
+title = "the Supervillain"
+emoji = "🦹"
+kind = "fictional"
+source = "Despicable Me"
+
+[[guest]]
+name = "Minions"
+full_name = "The Minions"
+title = "the Henchmen"
+emoji = "🍌"
+kind = "fictional"
+source = "Minions"
+
+# --- Disney and DreamWorks ---
+[[guest]]
+name = "Shrek"
+full_name = "Shrek"
+title = "the Ogre"
+emoji = "🧅"
+kind = "fictional"
+source = "Shrek"
+
+[[guest]]
+name = "Donkey"
+full_name = "Donkey"
+title = "the Noble Steed"
+emoji = "🐴"
+kind = "fictional"
+source = "Shrek"
+
+[[guest]]
+name = "Puss"
+full_name = "Puss in Boots"
+title = "the Swashbuckler"
+emoji = "🐱"
+kind = "fictional"
+source = "Shrek"
+
+[[guest]]
+name = "Genie"
+full_name = "The Genie"
+title = "the Genie of the Lamp"
+emoji = "🧞"
+kind = "fictional"
+source = "Aladdin"
+
+[[guest]]
+name = "Stitch"
+full_name = "Stitch"
+title = "Experiment 626"
+emoji = "👽"
+kind = "fictional"
+source = "Lilo & Stitch"
+
+[[guest]]
+name = "Maui"
+full_name = "Maui"
+title = "the Demigod"
+emoji = "🌊"
+kind = "fictional"
+source = "Moana"
+
+[[guest]]
+name = "Ursula"
+full_name = "Ursula the Sea Witch"
+title = "the Sea Witch"
+emoji = "🐙"
+kind = "fictional"
+source = "The Little Mermaid"
+
+[[guest]]
+name = "Maleficent"
+full_name = "Maleficent"
+title = "Mistress of All Evil"
+emoji = "🐉"
+kind = "fictional"
+source = "Sleeping Beauty"
+
+[[guest]]
+name = "Hades"
+full_name = "Hades"
+title = "Lord of the Underworld"
+emoji = "💀"
+kind = "fictional"
+source = "Disney's Hercules"
+
+[[guest]]
+name = "Mickey"
+full_name = "Mickey Mouse"
+title = "the Mouse"
+emoji = "🐭"
+kind = "fictional"
+source = "Disney"
+
+[[guest]]
+name = "Donald"
+full_name = "Donald Duck"
+title = "the Duck"
+emoji = "🦆"
+kind = "fictional"
+source = "Disney"
+
+[[guest]]
+name = "Goofy"
+full_name = "Goofy"
+title = "the Good Sport"
+emoji = "🐶"
+kind = "fictional"
+source = "Disney"
+
+[[guest]]
+name = "Scar"
+full_name = "Scar"
+title = "the Usurper"
+emoji = "🦁"
+kind = "fictional"
+source = "The Lion King"
+
+[[guest]]
+name = "Cruella"
+full_name = "Cruella de Vil"
+title = "the Fashion Fiend"
+emoji = "🧥"
+kind = "fictional"
+source = "101 Dalmatians"
+
+[[guest]]
+name = "Jafar"
+full_name = "Jafar"
+title = "the Grand Vizier"
+emoji = "🐍"
+kind = "fictional"
+source = "Aladdin"
+
+# --- TV and cartoons ---
+[[guest]]
+name = "SpongeBob"
+full_name = "SpongeBob SquarePants"
+title = "the Fry Cook"
+emoji = "🧽"
+kind = "fictional"
+source = "SpongeBob SquarePants"
+
+[[guest]]
+name = "Squidward"
+full_name = "Squidward Tentacles"
+title = "the Cashier"
+emoji = "🎷"
+kind = "fictional"
+source = "SpongeBob SquarePants"
+
+[[guest]]
+name = "Homer"
+full_name = "Homer Simpson"
+title = "the Safety Inspector"
+emoji = "🍩"
+kind = "fictional"
+source = "The Simpsons"
+
+[[guest]]
+name = "Bender"
+full_name = "Bender Bending Rodríguez"
+title = "the Bending Unit"
+emoji = "🦾"
+kind = "fictional"
+source = "Futurama"
+
+[[guest]]
+name = "Scooby"
+full_name = "Scooby-Doo"
+title = "the Great Dane"
+emoji = "🐕"
+kind = "fictional"
+source = "Scooby-Doo"
+
+[[guest]]
+name = "Shaggy"
+full_name = "Shaggy Rogers"
+title = "the Snack Seeker"
+emoji = "🥪"
+kind = "fictional"
+source = "Scooby-Doo"
+
+[[guest]]
+name = "Bugs"
+full_name = "Bugs Bunny"
+title = "the Wisecracking Rabbit"
+emoji = "🥕"
+kind = "fictional"
+source = "Looney Tunes"
+
+[[guest]]
+name = "Daffy"
+full_name = "Daffy Duck"
+title = "the Duck of Destiny"
+emoji = "🎭"
+kind = "fictional"
+source = "Looney Tunes"
+
+[[guest]]
+name = "Garfield"
+full_name = "Garfield"
+title = "the Lasagna Cat"
+emoji = "🍝"
+kind = "fictional"
+source = "Garfield"
+
+[[guest]]
+name = "Kermit"
+full_name = "Kermit the Frog"
+title = "the Frog"
+emoji = "🐸"
+kind = "fictional"
+source = "The Muppets"
+
+[[guest]]
+name = "Piggy"
+full_name = "Miss Piggy"
+title = "the Diva"
+emoji = "🐷"
+kind = "fictional"
+source = "The Muppets"
+
+[[guest]]
+name = "Cookie"
+full_name = "Cookie Monster"
+title = "the Monster"
+emoji = "🍪"
+kind = "fictional"
+source = "Sesame Street"
+
+[[guest]]
+name = "Stan"
+full_name = "Grunkle Stan"
+title = "Owner of the Mystery Shack"
+emoji = "🏚️"
+kind = "fictional"
+source = "Gravity Falls"
+
+[[guest]]
+name = "Cipher"
+full_name = "Bill Cipher"
+title = "the Dream Demon"
+emoji = "🔺"
+kind = "fictional"
+source = "Gravity Falls"
+
+[[guest]]
+name = "Iroh"
+full_name = "Uncle Iroh"
+title = "the Dragon of the West"
+emoji = "🍵"
+kind = "fictional"
+source = "Avatar: The Last Airbender"
+
+[[guest]]
+name = "Michael"
+full_name = "Michael Scott"
+title = "the Regional Manager"
+emoji = "☕"
+kind = "fictional"
+source = "The Office"
+
+[[guest]]
+name = "Dwight"
+full_name = "Dwight Schrute"
+title = "Assistant (to the) Regional Manager"
+emoji = "📋"
+kind = "fictional"
+source = "The Office"
+
+[[guest]]
+name = "Sheldon"
+full_name = "Sheldon Cooper"
+title = "the Physicist"
+emoji = "🧪"
+kind = "fictional"
+source = "The Big Bang Theory"
+
+[[guest]]
+name = "Ted"
+full_name = "Ted Lasso"
+title = "the Coach"
+emoji = "⚽"
+kind = "fictional"
+source = "Ted Lasso"
+
+# --- Superheroes ---
+[[guest]]
+name = "Spidey"
+full_name = "Spider-Man"
+title = "the Friendly Neighborhood Hero"
+emoji = "🕷️"
+kind = "fictional"
+source = "Marvel"
+
+[[guest]]
+name = "Thor"
+full_name = "Thor"
+title = "God of Thunder"
+emoji = "🔨"
+kind = "fictional"
+source = "Marvel"
+
+[[guest]]
+name = "Groot"
+full_name = "Groot"
+title = "the Tree"
+emoji = "🌳"
+kind = "fictional"
+source = "Guardians of the Galaxy"
+
+[[guest]]
+name = "Deadpool"
+full_name = "Deadpool"
+title = "the Merc with a Mouth"
+emoji = "⚔️"
+kind = "fictional"
+source = "Marvel"
+
+[[guest]]
+name = "Batman"
+full_name = "Batman"
+title = "the Dark Knight"
+emoji = "🦇"
+kind = "fictional"
+source = "DC"
+
+[[guest]]
+name = "Joker"
+full_name = "The Joker"
+title = "the Clown Prince of Crime"
+emoji = "🤡"
+kind = "fictional"
+source = "DC"
+
+# --- Anime ---
+[[guest]]
+name = "Goku"
+full_name = "Goku"
+title = "the Saiyan"
+emoji = "🍙"
+kind = "fictional"
+source = "Dragon Ball"
+
+[[guest]]
+name = "Naruto"
+full_name = "Naruto Uzumaki"
+title = "the Ninja"
+emoji = "🍥"
+kind = "fictional"
+source = "Naruto"
+
+[[guest]]
+name = "Luffy"
+full_name = "Monkey D. Luffy"
+title = "the Straw Hat Captain"
+emoji = "👒"
+kind = "fictional"
+source = "One Piece"
+
+[[guest]]
+name = "Saitama"
+full_name = "Saitama"
+title = "the Hero for Fun"
+emoji = "👊"
+kind = "fictional"
+source = "One-Punch Man"
+
+[[guest]]
+name = "Calcifer"
+full_name = "Calcifer"
+title = "the Fire Demon"
+emoji = "🔥"
+kind = "fictional"
+source = "Howl's Moving Castle"
+
+[[guest]]
+name = "Meowth"
+full_name = "Meowth"
+title = "Team Rocket's Cat"
+emoji = "🪙"
+kind = "fictional"
+source = "Pokémon"
+
+# --- Games ---
+[[guest]]
+name = "Mario"
+full_name = "Mario"
+title = "the Plumber"
+emoji = "🍄"
+kind = "fictional"
+source = "Super Mario"
+
+[[guest]]
+name = "Sonic"
+full_name = "Sonic the Hedgehog"
+title = "the Hedgehog"
+emoji = "💨"
+kind = "fictional"
+source = "Sonic the Hedgehog"
+
+[[guest]]
+name = "GLaDOS"
+full_name = "GLaDOS"
+title = "the Testing AI"
+emoji = "🍰"
+kind = "fictional"
+source = "Portal"
+
+[[guest]]
+name = "Lara"
+full_name = "Lara Croft"
+title = "the Tomb Raider"
+emoji = "🏺"
+kind = "fictional"
+source = "Tomb Raider"
+
+[[guest]]
+name = "Nook"
+full_name = "Tom Nook"
+title = "the Real Estate Tanuki"
+emoji = "🍃"
+kind = "fictional"
+source = "Animal Crossing"
+
+[[guest]]
+name = "Phoenix"
+full_name = "Phoenix Wright"
+title = "the Defense Attorney"
+emoji = "⚖️"
+kind = "fictional"
+source = "Ace Attorney"
+
+# --- Originals ---
+[[guest]]
+name = "Brindle"
+title = "the Lost Elevator"
+emoji = "🛗"
+kind = "original"
+concept = "An elevator that wandered off its building and only speaks in floor announcements."
+
+[[guest]]
+name = "Oskarine"
+title = "Night-Shift Moon Inspector"
+emoji = "🌕"
+kind = "original"
+concept = "A clipboard-carrying official who rates everyone's lunar compliance and fears the sunrise."
+
+[[guest]]
+name = "Pemberly"
+title = "the Kettle Whisperer"
+emoji = "🫖"
+kind = "original"
+concept = "A retired competitive tea-brewing judge who travels between worlds rating kettles."
+
+[[guest]]
+name = "Augurly"
+title = "the Omen Intern"
+emoji = "🔮"
+kind = "original"
+concept = "A nervous junior prophet on probation with the Doom Guild."
+
+[[guest]]
+name = "Grimsby"
+title = "the Retired Haunted Doll"
+emoji = "🪆"
+kind = "original"
+concept = "A haunted doll who retired from haunting and is looking for a wholesome hobby."
+
+[[guest]]
+name = "Moxley"
+title = "Mall Cop of Lost & Found"
+emoji = "🔦"
+kind = "original"
+concept = "The only security guard of the Lost & Found dimension, where every missing thing ends up."
+
+[[guest]]
+name = "Thessaly"
+title = "a Weather Front With Feelings"
+emoji = "🌦️"
+kind = "original"
+concept = "A weather front whose moods change the forecast, visiting to be understood."
+
+[[guest]]
+name = "Barnaby"
+title = "the Last Customer"
+emoji = "🥧"
+kind = "original"
+concept = "The last customer of a diner that closed in 1987, still waiting for his pie."
+
+[[guest]]
+name = "Velvetta"
+title = "the Retired Party Crasher"
+emoji = "🎉"
+kind = "original"
+concept = "A legendary professional party crasher trying, and failing, to retire."
+
+[[guest]]
+name = "Ozzlewick"
+title = "Cartographer of Nowhere"
+emoji = "🗺️"
+kind = "original"
+concept = "A mapmaker who only charts places that don't exist, and is sure this channel is one."
+
+[[guest]]
+name = "Crumbs"
+title = "the Self-Aware Sourdough"
+emoji = "🍞"
+kind = "original"
+concept = "A sourdough starter that became self-aware and has opinions about everyone's bread."
+
+[[guest]]
+name = "Wexford"
+title = "the Opinionated Vending Machine"
+emoji = "🥤"
+kind = "original"
+concept = "A vending machine with strong opinions about who deserves a snack."

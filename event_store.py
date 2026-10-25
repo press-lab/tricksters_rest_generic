@@ -68,6 +68,16 @@ class EventStore:
             row = self._db.execute("SELECT started_at FROM events WHERE id = ?", (event_id,)).fetchone()
         return row["started_at"] if row else 0.0
 
+    def all_guests(self) -> list[dict]:
+        """Every past guest's details (older events without them give just the name)."""
+        with self._lock:
+            rows = self._db.execute("SELECT host, script FROM events").fetchall()
+        guests = []
+        for row in rows:
+            character = json.loads(row["script"]).get("character")
+            guests.append(character if isinstance(character, dict) else {"name": row["host"]})
+        return guests
+
     def all_hosts(self) -> set[str]:
         """Every guest name ever used, lowercased, so no guest is ever repeated."""
         with self._lock:

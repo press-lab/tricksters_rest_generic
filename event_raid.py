@@ -128,7 +128,7 @@ class RaidBoss(Format):
             '"description": one sentence describing it.\n'
             '"weakness": what it is weak to, 1-4 words.\n'
             '"weakness_words": 5-10 lowercase single words that count as saying the weakness. Avoid common words.\n'
-            '"clues": 3 hints about the weakness, vague to obvious, never using the weakness or any weakness word.\n'
+            '"clues": 4 hints about the weakness, vague to obvious, never using the weakness, any weakness word, or any word containing one.\n'
             '"taunts": 3 short things the boss does or says during the fight.\n'
             '"attacks": 3 names of its counterattacks, ALL CAPS, under 25 characters each.\n'
             f'"speech": what {host} says warning everyone, 1-2 sentences in {host}\'s voice.\n'

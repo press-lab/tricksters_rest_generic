@@ -7,7 +7,7 @@ import event_creature as creature
 from event_engine import format_weight, pick_format
 from event_formats import Event, Incoming, Press, ReactionIn
 from event_hidden_key import HiddenKey, build_clues
-from event_puzzle import SOLVED, SharedPuzzle, scramble, slide
+from event_puzzle import SharedPuzzle, scramble, slide, solved_board
 from event_raid import (
     HIT_MIN, MAX_HP, MAX_SWINGS, STAGGER_DAMAGE, SWING_REFILL_SECONDS, WEAKNESS_DAMAGE, WINDUP_EVERY,
     WINDUP_SECONDS, RaidBoss,
@@ -195,26 +195,56 @@ class RaidTests(unittest.TestCase):
 
 class PuzzleTests(unittest.TestCase):
     def test_slide_respects_edges(self):
-        board = SOLVED[:]  # gap bottom-right
-        self.assertFalse(slide(board, "up"))
-        self.assertFalse(slide(board, "left"))
-        self.assertTrue(slide(board, "right"))
-        self.assertEqual(board[-1], 8)
+        for size in (3, 4, 5):
+            board = solved_board(size)  # gap bottom-right
+            self.assertFalse(slide(board, "up"))
+            self.assertFalse(slide(board, "left"))
+            self.assertTrue(slide(board, "right"))
+            self.assertEqual(board[-1], size * size - 1)
 
     def test_scramble_is_a_real_unsolved_board(self):
-        board = scramble(random.Random(4))
-        self.assertNotEqual(board, SOLVED)
-        self.assertEqual(sorted(board), sorted(SOLVED))
+        for size in (3, 4, 5):
+            board = scramble(random.Random(4), size)
+            self.assertNotEqual(board, solved_board(size))
+            self.assertEqual(sorted(board), sorted(solved_board(size)))
 
-    def test_solving_together(self):
+    def almost_solved(self, fmt, size=3):
+        board = solved_board(size)
+        slide(board, "right")
+        return event(fmt, {"board": board, "speech": "go"})
+
+    def test_solving_starts_a_bigger_round(self):
         fmt = SharedPuzzle()
-        ev = event(fmt, {"board": SOLVED[:], "speech": "go"})
-        slide(ev.state["board"], "right")
+        ev = self.almost_solved(fmt)
         result = fmt.on_button(ev, Press(1, "Ana", "left", 10.0), random.Random(0))
         self.assertIsNone(result.outcome.announce, "solving shows on the panel, not in chat")
-        self.assertIn("Solved", fmt.panel(ev).description)
-        self.assertEqual(fmt.buttons(ev), ())
-        self.assertIn("Solved", fmt.recap(ev))
+        self.assertTrue(result.outcome.bump)
+        self.assertEqual(ev.state["round"], 2)
+        self.assertEqual(len(ev.state["board"]), 16, "round 2 is 4x4")
+        self.assertIn("Round 2", fmt.panel(ev).description)
+        self.assertIn("3x3 in 1 moves", dict(fmt.panel(ev).fields)["🏆 Solved today"])
+        self.assertEqual(len(fmt.buttons(ev)), 4, "the game keeps going")
+
+        board = solved_board(4)
+        slide(board, "right")
+        ev.state["board"] = board
+        fmt.on_button(ev, Press(2, "Ben", "left", 20.0), random.Random(0))
+        self.assertEqual(len(ev.state["board"]), 25, "round 3 is 5x5")
+        board = solved_board(5)
+        slide(board, "right")
+        ev.state["board"] = board
+        fmt.on_button(ev, Press(2, "Ben", "left", 30.0), random.Random(0))
+        self.assertEqual(len(ev.state["board"]), 25, "it stays 5x5 after that")
+        self.assertIn("Solved 3 time(s), up to 5x5", fmt.recap(ev))
+
+    def test_ten_people_pressing_at_once(self):
+        fmt = SharedPuzzle()
+        ev = event(fmt, {"board": scramble(random.Random(5), 3), "speech": "go"})
+        for i in range(10):
+            fmt.on_button(ev, Press(i, f"P{i}", ("up", "down", "left", "right")[i % 4], 100.0), random.Random(0))
+        self.assertEqual(sorted(ev.state["board"]), sorted(solved_board(3)), "the board is never corrupted")
+        self.assertEqual(ev.state["moves"], sum(m["moves"] for m in ev.state["movers"].values()))
+        self.assertIn("Last move", fmt.panel(ev).description)
 
     def test_press_cooldown_and_bad_move(self):
         fmt = SharedPuzzle()
@@ -281,6 +311,52 @@ class WeightTests(unittest.TestCase):
         recent = self.played("visitor", 5, 1)
         for seed in range(20):
             self.assertNotEqual(pick_format(recent, random.Random(seed)).name, "visitor")
+
+
+class RosterTests(unittest.TestCase):
+    def test_roster_is_valid(self):
+        from config import settings
+        from event_cast import _NAME, load_roster
+
+        roster = load_roster()
+        self.assertEqual(len(roster), 100)
+        names = [g["name"] for g in roster]
+        self.assertEqual(len(set(n.lower() for n in names)), 100, "no duplicate names")
+        regulars = {p.name.lower() for p in settings.personalities}
+        for guest in roster:
+            self.assertRegex(guest["name"], _NAME)
+            self.assertNotIn(guest["name"].lower(), regulars)
+            self.assertIn(guest["kind"], ("fictional", "original"))
+        kinds = [g["kind"] for g in roster]
+        self.assertEqual((kinds.count("fictional"), kinds.count("original")), (88, 12))
+
+    def test_every_roster_guest_has_a_personality_file(self):
+        from event_cast import load_roster, roster_file, roster_guest
+
+        for entry in load_roster():
+            path = roster_file(entry)
+            self.assertTrue(path.exists(), f"missing {path.name}")
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("You are"), path.name)
+            for section in ("Core personality:", "Speaking style:", "Examples:", "Behavior rules:", "Response length:"):
+                self.assertIn(section, text, f"{path.name} lacks {section}")
+            guest = roster_guest(entry)
+            self.assertIn("politics or religion", guest["profile"])
+            self.assertTrue(guest["emoji"] and guest["title"], entry["name"])
+
+    def test_pick_skips_used_and_recent_sources(self):
+        from event_cast import load_roster, pick_roster_guest
+
+        roster = load_roster()
+        pooh_and_eeyore = [e for e in roster if e.get("source") == "Winnie-the-Pooh"]
+        paddington = next(e for e in roster if e["name"] == "Paddington")
+        small = pooh_and_eeyore + [paddington]
+        for seed in range(10):
+            picked = pick_roster_guest(small, {"pooh"}, {"Winnie-the-Pooh"}, random.Random(seed))
+            self.assertEqual(picked["name"], "Paddington", "a fresh story wins over a recent one")
+        picked = pick_roster_guest(small, {"pooh", "paddington"}, {"Winnie-the-Pooh"}, random.Random(0))
+        self.assertEqual(picked["name"], "Eeyore", "a recent story is still fine once nothing else is left")
+        self.assertIsNone(pick_roster_guest(small, {"pooh", "paddington", "eeyore"}, set(), random.Random(0)))
 
 
 class FakeResponse:
@@ -351,6 +427,37 @@ class EngineFeatureTests(EngineBase):
         ended = self.engine.status_text(CHANNEL)
         self.assertIn("already ended", ended)
         self.assertIn("/event start", ended)
+
+    async def test_roster_guests_come_first_and_never_repeat(self):
+        from event_cast import load_roster
+
+        self.engine._roster = lambda: load_roster()[:3]
+        self.now = self.now.replace(hour=10)
+        names = []
+        for _ in range(3):
+            ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
+            guest = ev.script["character"]
+            self.assertEqual(guest["source"], "roster")
+            self.assertIn("Core personality:", guest["profile"])
+            names.append(ev.host)
+        self.assertEqual(sorted(names), sorted(e["name"] for e in load_roster()[:3]))
+        ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
+        self.assertNotEqual(ev.script["character"]["source"], "roster", "invents a guest once the roster is used up")
+        self.assertNotIn(ev.host, names)
+
+    async def test_guests_command(self):
+        from event_cast import load_roster
+
+        self.engine._roster = load_roster
+        text = self.engine.guests_text(CHANNEL)
+        self.assertIn("**Roster** (picked first): 100 guests, 0 used, 100 left.", text)
+        self.assertNotIn("Missing personality files", text)
+        self.assertIn("Kaladin", text)
+        self.now = self.now.replace(hour=10)
+        ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
+        text = self.engine.guests_text(CHANNEL)
+        self.assertIn("Past guests here", text)
+        self.assertIn(ev.host, text)
 
     async def test_debug_for_every_format(self):
         from event_engine import FORMATS

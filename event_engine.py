@@ -75,6 +75,8 @@ class EventsConfig:
     sticky_min_messages: int
     sticky_cooldown_seconds: float
     creature: bool = True
+    guest_kinds: dict | None = None
+    use_roster: bool = True
 
 
 def _parse_time(value) -> time | None:
@@ -95,6 +97,8 @@ def load_events_config(raw: dict) -> EventsConfig:
         sticky_min_messages=int(raw.get("sticky_min_messages", 6)),
         sticky_cooldown_seconds=float(raw.get("sticky_cooldown_seconds", 120)),
         creature=bool(raw.get("creature", True)),
+        guest_kinds={k: float(v) for k, v in raw.get("guest_kinds", event_cast.DEFAULT_KIND_WEIGHTS).items()},
+        use_roster=bool(raw.get("use_roster", True)),
     )
 
 
@@ -173,6 +177,8 @@ class EventEngine:
         *,
         voice: Voice | None = None,
         reserved_names: Callable[[], set[str]] = regular_character_names,
+        roster: Callable[[], list[dict]] = event_cast.load_roster,
+        roster_dir: Path = event_cast.ROSTER_DIR,
         now: Callable[[], datetime] | None = None,
         rng: random.Random | None = None,
         clock: Callable[[], float] = _time.monotonic,
@@ -182,6 +188,8 @@ class EventEngine:
         self.store = store
         self.voice = voice
         self._reserved_names = reserved_names
+        self._roster = roster
+        self._roster_dir = roster_dir
         self._now = now or (lambda: datetime.now(cfg.timezone))
         self._rng = rng or random.Random()
         self._clock = clock
@@ -303,6 +311,41 @@ class EventEngine:
         text = "\n\n".join(lines)
         return text if len(text) <= 2000 else text[:1999] + "…"
 
+    def guests_text(self, channel_id: int) -> str:
+        """The preloaded guest roster (who's left, who's been used) and this channel's past guests."""
+        used = event_cast.used_names(self.store.all_guests())
+        roster = self._roster()
+        lines = []
+        if roster:
+            left = [g for g in roster if g["name"].lower() not in used
+                    and str(g.get("full_name", "")).lower() not in used]
+            gone = [g for g in roster if g not in left]
+            missing = [g["name"] for g in left if not event_cast.roster_file(g, self._roster_dir).exists()]
+            mode = "picked first" if self.cfg.use_roster else "turned off with use_roster = false"
+            lines.append(f"📚 **Roster** ({mode}): {len(roster)} guests, {len(gone)} used, {len(left)} left."
+                         + (f" Missing personality files: {', '.join(missing)}." if missing else ""))
+            for kind, label in (("fictional", "Fictional"), ("original", "Originals")):
+                names = [g["name"] for g in left if g.get("kind") == kind]
+                if names:
+                    lines.append(f"**{label} left ({len(names)}):** {', '.join(names)}")
+            if gone:
+                lines.append(f"**Used:** {', '.join(g['name'] for g in gone)}")
+        else:
+            lines.append("📚 No roster file (guests/roster.toml), so every guest is made up on the day.")
+        past = self.store.recent(channel_id, 15)
+        if past:
+            rows = []
+            for ev in past:
+                guest = guest_of(ev)
+                who = f" ({guest['full_name']})" if guest.get("full_name") else ""
+                label = FORMATS[ev.format_name].label if ev.format_name in FORMATS else ev.format_name
+                kind = guest.get("kind") or ("original" if guest.get("profile") else "regular character")
+                emoji = f"{guest['emoji']} " if guest.get("emoji") else ""
+                rows.append(f"{ev.day} · {emoji}**{guest['name']}**{who} · {kind} · {label}")
+            lines.append("🗂️ **Past guests here** (newest first):\n" + "\n".join(rows))
+        text = "\n\n".join(lines)
+        return text if len(text) <= 2000 else text[:1999] + "…"
+
     def debug_text(self, channel_id: int) -> str:
         """Everything hidden about today's event in this channel, for admins testing it."""
         ev = self.active(channel_id)
@@ -313,7 +356,9 @@ class EventEngine:
         lines = [
             f"**{fmt.label}** (event #{ev.id}, {ev.day})",
             f"Guest: {guest.get('emoji', '')} **{guest['name']}**, {guest.get('title', '')} "
-            f"({guest.get('source', '?')} guest, {ev.script.get('source', '?')} script)",
+            f"({guest.get('kind', 'original')} guest"
+            + (f": {guest['full_name']}" if guest.get("full_name") else "")
+            + f", {guest.get('source', '?')}-written, {ev.script.get('source', '?')} script)",
             fmt.debug(ev),
         ]
         pet = self.creature_state(channel_id)
@@ -520,15 +565,24 @@ class EventEngine:
         else:
             await channel.send(f"**{guest['name']}:** {text}", reference=reference, allowed_mentions=NO_MENTIONS)
 
-    async def _cast(self, fmt: Format) -> dict:
-        used = self.store.all_hosts() | self._reserved_names()
+    async def _cast(self, fmt: Format, channel_id: int) -> dict:
+        used = event_cast.used_names(self.store.all_guests()) | self._reserved_names()
+        if self.cfg.use_roster:
+            recent_sources = {guest_of(e).get("source_work") for e in self.store.recent(channel_id, RECENT_EVENTS)}
+            guest = event_cast.pick_roster_guest(self._roster(), used, recent_sources, self._rng, self._roster_dir)
+            if guest:
+                return guest
+            logger.info("Guest roster is used up; inventing today's guest")
         if self.voice is not None:
-            prompt = event_cast.cast_prompt(fmt.host_role, sorted(used))
+            kind = event_cast.pick_kind(self._rng, self.cfg.guest_kinds)
+            mix = event_cast.personality_mix(self._rng) if kind == "original" else None
+            prompt = event_cast.cast_prompt(fmt.host_role, sorted(used), kind, mix)
             for attempt in range(1, AI_ATTEMPTS + 1):
                 try:
-                    return event_cast.apply_cast(parse_json_object(await self.voice.write(prompt)), used)
+                    reply = parse_json_object(await self.voice.write(prompt))
+                    return event_cast.apply_cast(reply, used, kind, mix)
                 except Exception as exc:
-                    logger.warning("AI guest for %s unusable (attempt %d): %s", fmt.name, attempt, exc)
+                    logger.warning("AI %s guest for %s unusable (attempt %d): %s", kind, fmt.name, attempt, exc)
         return event_cast.fallback_character(self._rng, used)
 
     async def _prep(self, channel, now: datetime) -> dict:
@@ -580,7 +634,7 @@ class EventEngine:
                 return None
         else:
             fmt = pick_format(recent, self._rng, [f for f in FORMATS.values() if f.available(prep)])
-        guest = await self._cast(fmt)
+        guest = await self._cast(fmt, channel_id)
         host = guest["name"]
         recent_scripts = [e.script for e in recent if e.format_name == fmt.name]
         script = fmt.make_script(host, self._rng, recent_scripts, prep)
@@ -769,6 +823,13 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
             await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
             return
         await interaction.response.send_message(engine.status_text(interaction.channel_id), ephemeral=True)
+
+    @group.command(name="guests", description="Privately list the guest roster and past guests.")
+    async def guests(interaction: discord.Interaction) -> None:
+        if interaction.channel_id not in engine.cfg.channel_ids:
+            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+            return
+        await interaction.response.send_message(engine.guests_text(interaction.channel_id), ephemeral=True)
 
     @group.command(name="debug", description="Privately show today's hidden answers (key, secret, weakness).")
     async def debug(interaction: discord.Interaction) -> None:

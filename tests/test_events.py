@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import discord
 
-from event_cast import apply_cast, fallback_character
+from event_cast import apply_cast, cast_prompt, fallback_character, personality_mix, pick_kind, used_names
 from event_engine import EventEngine, EventsConfig, in_window
 from event_formats import Event, Incoming
 from event_rules import RULES_BY_ID, RuleOfTheDay, _text
@@ -124,6 +124,38 @@ class GuestTests(unittest.TestCase):
             self.assertIn(guest["name"], guest["profile"])
             used.add(guest["name"].lower())
 
+    def test_personality_mix_shapes_original_guests(self):
+        mix = personality_mix(random.Random(3))
+        prompt = cast_prompt("host a game", [], "original", mix)
+        self.assertIn(f"Enneagram {mix['enneagram']}", prompt)
+        self.assertIn(f"the {mix['archetype']}", prompt)
+        guest = apply_cast(dict(GUEST), set(), "original", mix)
+        self.assertEqual(guest["mix"], mix)
+        self.assertIn("Core motivation", guest["profile"])
+        self.assertIn("Never talk about politics or religion", guest["profile"])
+
+    def test_famous_guests(self):
+        self.assertIn("Never pick politicians", cast_prompt("host", [], "real"))
+        self.assertIn("books, films, TV", cast_prompt("host", [], "fictional"))
+        holmes = {**GUEST, "name": "Sherlock", "full_name": "Sherlock Holmes",
+                  "source_work": "the Sherlock Holmes stories", "title": "the Consulting Detective"}
+        guest = apply_cast(holmes, set(), "fictional")
+        self.assertIn("You are Sherlock Holmes from the Sherlock Holmes stories", guest["profile"])
+        self.assertIn("politics or religion", guest["profile"])
+        with self.assertRaises(ValueError, msg="the same person can't come back under another name"):
+            apply_cast({**holmes, "name": "Holmes"}, used_names([guest]), "fictional")
+        ross = {**GUEST, "name": "Ross", "full_name": "Bob Ross", "known_for": "painting on TV"}
+        self.assertIn("affectionate, good-natured impression of Bob Ross", apply_cast(ross, set(), "real")["profile"])
+        self.assertEqual(apply_cast({**GUEST, "name": "McGonagall"}, set())["name"], "McGonagall")
+
+    def test_kind_weights(self):
+        rng = random.Random(0)
+        kinds = [pick_kind(rng, {"original": 60, "fictional": 25, "real": 15}) for _ in range(400)]
+        self.assertGreater(kinds.count("original"), kinds.count("fictional"))
+        self.assertGreater(kinds.count("fictional"), kinds.count("real"))
+        self.assertGreater(kinds.count("real"), 0)
+        self.assertEqual({pick_kind(rng, {"original": 0, "fictional": 1, "real": 0}) for _ in range(20)}, {"fictional"})
+
     def test_ai_guest_validated(self):
         guest = apply_cast(dict(GUEST), set())
         self.assertEqual(guest["source"], "ai")
@@ -226,7 +258,7 @@ class EngineBase(unittest.IsolatedAsyncioTestCase):
 
     def make_engine(self):
         return EventEngine(
-            self.client, self.cfg, self.store, reserved_names=lambda: {"krog"},
+            self.client, self.cfg, self.store, reserved_names=lambda: {"krog"}, roster=lambda: [],
             now=lambda: self.now, rng=random.Random(1), clock=lambda: self.clock,
         )
 

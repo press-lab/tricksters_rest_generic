@@ -94,3 +94,6 @@ database_file = "events.sqlite3"
 sticky_min_messages = 6            # repost the panel at the bottom after this many messages...
 sticky_cooldown_seconds = 120      # ...but no more often than this
 creature = true                    # a channel pet with a daily need that grows over weeks
+# How often each kind of daily guest is picked: invented, famous fictional, or real public figure
+guest_kinds = { original = 40, fictional = 60, real = 0 }
+use_roster = true                  # pick an unused guest from guests/roster.toml before inventing one
