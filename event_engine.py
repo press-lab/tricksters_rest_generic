@@ -41,9 +41,11 @@ BUTTON_PREFIX = "event:"
 TICK_SECONDS = 20
 EDIT_INTERVAL_SECONDS = 15
 PRIVATE_REPLY_SECONDS = 30
+WATCH_SECONDS = 10 * 60
 RECENT_EVENTS = 30
 HISTORY_LIMIT = 1000
 AI_ATTEMPTS = 2
+ROTATION_LOOKBACK = 500
 NO_MENTIONS = discord.AllowedMentions.none()
 _STYLES = {
     "primary": discord.ButtonStyle.primary,
@@ -75,8 +77,7 @@ class EventsConfig:
     sticky_min_messages: int
     sticky_cooldown_seconds: float
     creature: bool = True
-    guest_kinds: dict | None = None
-    use_roster: bool = True
+    admin_user_ids: frozenset[int] = frozenset()
 
 
 def _parse_time(value) -> time | None:
@@ -91,14 +92,13 @@ def load_events_config(raw: dict) -> EventsConfig:
         enabled=bool(raw.get("enabled", False)),
         channel_ids=tuple(int(c) for c in raw.get("channel_ids", [])),
         timezone=ZoneInfo(str(raw.get("timezone", "America/Los_Angeles"))),
-        open_time=_parse_time(raw.get("open_time", "09:00")),
+        open_time=_parse_time(raw.get("open_time", "00:00")),
         close_time=_parse_time(raw.get("close_time")),
         database_path=BASE_DIR / str(raw.get("database_file", "events.sqlite3")),
         sticky_min_messages=int(raw.get("sticky_min_messages", 6)),
         sticky_cooldown_seconds=float(raw.get("sticky_cooldown_seconds", 120)),
         creature=bool(raw.get("creature", True)),
-        guest_kinds={k: float(v) for k, v in raw.get("guest_kinds", event_cast.DEFAULT_KIND_WEIGHTS).items()},
-        use_roster=bool(raw.get("use_roster", True)),
+        admin_user_ids=frozenset(int(u) for u in raw.get("admin_user_ids", [])),
     )
 
 
@@ -201,6 +201,7 @@ class EventEngine:
         self._locks: dict[int, asyncio.Lock] = {}
         self._background: set[asyncio.Task] = set()
         self._told: dict[int, float] = {}
+        self._watched_at: dict[int, float] = {}
 
     # --- lookups ---------------------------------------------------------
 
@@ -224,6 +225,13 @@ class EventEngine:
                 self.store.save_creature(channel_id, state)
             self._creatures[channel_id] = state
         return self._creatures[channel_id]
+
+    def is_admin(self, user) -> bool:
+        """Listed event admins only; if none are listed, anyone with Manage Server."""
+        if self.cfg.admin_user_ids:
+            return getattr(user, "id", None) in self.cfg.admin_user_ids
+        perms = getattr(user, "guild_permissions", None)
+        return bool(perms and (perms.manage_guild or perms.administrator))
 
     def guest_by_name(self, name: str) -> dict | None:
         """Today's guest with this name in any event channel, so people can @mention them."""
@@ -312,26 +320,19 @@ class EventEngine:
         return text if len(text) <= 2000 else text[:1999] + "…"
 
     def guests_text(self, channel_id: int) -> str:
-        """The preloaded guest roster (who's left, who's been used) and this channel's past guests."""
-        used = event_cast.used_names(self.store.all_guests())
-        roster = self._roster()
+        """Where this channel is in the guest rotation, who's coming up, and its past guests."""
+        order = event_cast.rotation(self._roster())
         lines = []
-        if roster:
-            left = [g for g in roster if g["name"].lower() not in used
-                    and str(g.get("full_name", "")).lower() not in used]
-            gone = [g for g in roster if g not in left]
-            missing = [g["name"] for g in left if not event_cast.roster_file(g, self._roster_dir).exists()]
-            mode = "picked first" if self.cfg.use_roster else "turned off with use_roster = false"
-            lines.append(f"📚 **Roster** ({mode}): {len(roster)} guests, {len(gone)} used, {len(left)} left."
-                         + (f" Missing personality files: {', '.join(missing)}." if missing else ""))
-            for kind, label in (("fictional", "Fictional"), ("original", "Originals")):
-                names = [g["name"] for g in left if g.get("kind") == kind]
-                if names:
-                    lines.append(f"**{label} left ({len(names)}):** {', '.join(names)}")
-            if gone:
-                lines.append(f"**Used:** {', '.join(g['name'] for g in gone)}")
+        if order:
+            position = event_cast.rotation_position(order, self._recent_hosts(channel_id))
+            upcoming = [order[(position + i) % len(order)]["name"] for i in range(min(10, len(order)))]
+            missing = [g["name"] for g in order if not event_cast.roster_file(g, self._roster_dir).exists()]
+            lines.append(f"📚 **Rotation:** {len(order)} guests in a fixed order, repeating after the last. "
+                         f"Next up is #{position + 1}."
+                         + (f" Missing personality files (skipped): {', '.join(missing)}." if missing else ""))
+            lines.append(f"**Coming up:** {', '.join(upcoming)}")
         else:
-            lines.append("📚 No roster file (guests/roster.toml), so every guest is made up on the day.")
+            lines.append("📚 No roster file (guests/roster.toml), so every guest is a generated stand-in.")
         past = self.store.recent(channel_id, 15)
         if past:
             rows = []
@@ -412,6 +413,7 @@ class EventEngine:
                 channel = await self._channel(channel_id)
                 if channel is not None:
                     await self._act(ev, channel, outcome)
+                    await self._check_watched(ev, channel)
                 await self._refresh_sticky(ev)
 
     async def restore_nickname(self, channel_id: int) -> None:
@@ -565,24 +567,15 @@ class EventEngine:
         else:
             await channel.send(f"**{guest['name']}:** {text}", reference=reference, allowed_mentions=NO_MENTIONS)
 
-    async def _cast(self, fmt: Format, channel_id: int) -> dict:
+    def _recent_hosts(self, channel_id: int) -> list[str]:
+        return [e.host for e in self.store.recent(channel_id, ROTATION_LOOKBACK)]
+
+    def _cast(self, channel_id: int) -> dict:
+        guest = event_cast.next_guest(self._roster(), self._recent_hosts(channel_id), self._roster_dir)
+        if guest:
+            return guest
+        logger.warning("No roster guest could be loaded; using a generated stand-in")
         used = event_cast.used_names(self.store.all_guests()) | self._reserved_names()
-        if self.cfg.use_roster:
-            recent_sources = {guest_of(e).get("source_work") for e in self.store.recent(channel_id, RECENT_EVENTS)}
-            guest = event_cast.pick_roster_guest(self._roster(), used, recent_sources, self._rng, self._roster_dir)
-            if guest:
-                return guest
-            logger.info("Guest roster is used up; inventing today's guest")
-        if self.voice is not None:
-            kind = event_cast.pick_kind(self._rng, self.cfg.guest_kinds)
-            mix = event_cast.personality_mix(self._rng) if kind == "original" else None
-            prompt = event_cast.cast_prompt(fmt.host_role, sorted(used), kind, mix)
-            for attempt in range(1, AI_ATTEMPTS + 1):
-                try:
-                    reply = parse_json_object(await self.voice.write(prompt))
-                    return event_cast.apply_cast(reply, used, kind, mix)
-                except Exception as exc:
-                    logger.warning("AI %s guest for %s unusable (attempt %d): %s", kind, fmt.name, attempt, exc)
         return event_cast.fallback_character(self._rng, used)
 
     async def _prep(self, channel, now: datetime) -> dict:
@@ -634,7 +627,7 @@ class EventEngine:
                 return None
         else:
             fmt = pick_format(recent, self._rng, [f for f in FORMATS.values() if f.available(prep)])
-        guest = await self._cast(fmt, channel_id)
+        guest = self._cast(channel_id)
         host = guest["name"]
         recent_scripts = [e.script for e in recent if e.format_name == fmt.name]
         script = fmt.make_script(host, self._rng, recent_scripts, prep)
@@ -657,8 +650,30 @@ class EventEngine:
         await self._repost(ev, channel)
         return ev
 
+    async def _check_watched(self, ev: Event, channel, force: bool = False) -> None:
+        """Every so often, make sure the message an event depends on (the hidden key's) still exists."""
+        fmt = FORMATS[ev.format_name]
+        message_id = fmt.watched_message(ev)
+        if message_id is None:
+            return
+        now = self._clock()
+        if not force and now - self._watched_at.get(ev.id, float("-inf")) < WATCH_SECONDS:
+            return
+        self._watched_at[ev.id] = now
+        try:
+            await channel.fetch_message(message_id)
+        except discord.NotFound:
+            logger.info("Event %s: watched message %s was deleted", ev.id, message_id)
+            outcome = fmt.on_message_missing(ev)
+            self._changed(ev, outcome)
+            await self._act(ev, channel, outcome)
+        except discord.HTTPException as exc:
+            logger.warning("Couldn't check message %s in %s: %s", message_id, ev.channel_id, exc)
+
     async def _end(self, ev: Event, settle: bool) -> None:
         channel = await self._channel(ev.channel_id)
+        if channel is not None:
+            await self._check_watched(ev, channel, force=True)
         sticky_id = ev.sticky_message_id
         ev.sticky_message_id = None
         self.store.end(ev)
@@ -799,12 +814,21 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
         guild_only=True,
     )
 
+    async def refuse(interaction: discord.Interaction) -> bool:
+        """Turn away anyone who isn't an event admin, or a channel without events. True if refused."""
+        if not engine.is_admin(interaction.user):
+            await interaction.response.send_message("Only the event admin can use these commands.", ephemeral=True)
+            return True
+        if interaction.channel_id not in engine.cfg.channel_ids:
+            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+            return True
+        return False
+
     @group.command(name="start", description="End this channel's current event and start a new one now.")
     @app_commands.describe(kind="Which event to run (random if left empty)")
     @app_commands.choices(kind=[app_commands.Choice(name=f.label, value=f.name) for f in FORMATS.values()])
     async def start(interaction: discord.Interaction, kind: app_commands.Choice[str] | None = None) -> None:
-        if interaction.channel_id not in engine.cfg.channel_ids:
-            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+        if await refuse(interaction):
             return
         await interaction.response.defer(ephemeral=True)
         ev = await engine.start_now(interaction.channel_id, kind.value if kind else None)
@@ -819,29 +843,25 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
 
     @group.command(name="status", description="Privately show what's running, the schedule, the panel and the creature.")
     async def status(interaction: discord.Interaction) -> None:
-        if interaction.channel_id not in engine.cfg.channel_ids:
-            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+        if await refuse(interaction):
             return
         await interaction.response.send_message(engine.status_text(interaction.channel_id), ephemeral=True)
 
     @group.command(name="guests", description="Privately list the guest roster and past guests.")
     async def guests(interaction: discord.Interaction) -> None:
-        if interaction.channel_id not in engine.cfg.channel_ids:
-            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+        if await refuse(interaction):
             return
         await interaction.response.send_message(engine.guests_text(interaction.channel_id), ephemeral=True)
 
     @group.command(name="debug", description="Privately show today's hidden answers (key, secret, weakness).")
     async def debug(interaction: discord.Interaction) -> None:
-        if interaction.channel_id not in engine.cfg.channel_ids:
-            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+        if await refuse(interaction):
             return
         await interaction.response.send_message(engine.debug_text(interaction.channel_id), ephemeral=True)
 
     @group.command(name="end", description="End this channel's event now and post the recap.")
     async def end(interaction: discord.Interaction) -> None:
-        if interaction.channel_id not in engine.cfg.channel_ids:
-            await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
+        if await refuse(interaction):
             return
         await interaction.response.defer(ephemeral=True)
         ended = await engine.end_now(interaction.channel_id)

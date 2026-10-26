@@ -72,7 +72,6 @@ _RECENT_RULES_AVOIDED = 5
 class RuleOfTheDay(Format):
     name = "rule_of_the_day"
     label = "Rule of the day"
-    host_role = "declare one silly rule everyone must follow all day, and judge who breaks it"
 
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("players", {}))

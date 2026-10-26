@@ -3,6 +3,10 @@
 Players guess by reacting 🔑 on the message they think it is (3 guesses each). Wrong
 guesses get a ❌ from the bot, which crosses that message off for everyone. Clues are
 facts about the message, so they're always true; they come out every two hours.
+
+If the key's message is deleted, the host moves the key to another of yesterday's messages
+(new clues, fresh guesses). Only when no messages are left is the hunt called off.
+The current key lives in the state, since the script can't change once the day starts.
 """
 from __future__ import annotations
 
@@ -19,6 +23,8 @@ WRONG = "❌"
 GUESSES_EACH = 3
 MIN_CANDIDATES = 10
 CLUE_INTERVAL_SECONDS = 2 * 3600
+EXCERPT_LENGTH = 120
+STORED_LENGTH = 200
 COLOR = 0xF2C94C
 _WORD = re.compile(r"[A-Za-z]{4,}")
 _NOISE = re.compile(r"<(?:@[!&]?|#)\d+>|<a?:\w+:\d+>|https?://\S+")
@@ -49,10 +55,14 @@ def build_clues(message: dict) -> list[str]:
     return clues
 
 
+def _key_for(message: dict) -> dict:
+    return {"key": message["id"], "author": message["author"], "excerpt": message["content"][:EXCERPT_LENGTH],
+            "clues": build_clues(message)}
+
+
 class HiddenKey(Format):
     name = "hidden_key"
     label = "Hidden key"
-    host_role = "hide a key on one of yesterday's chat messages overnight and tease everyone hunting for it"
     needs_history = True
 
     def available(self, prep: dict) -> bool:
@@ -64,14 +74,14 @@ class HiddenKey(Format):
             raise ValueError("not enough messages from yesterday")
         recent_keys = {s.get("key") for s in recent_scripts}
         key = rng.choice([m for m in history if m["id"] not in recent_keys] or history)
+        pool = [{"id": m["id"], "author": m["author"], "content": m["content"][:STORED_LENGTH], "hour": m["hour"]}
+                for m in history]
         return {
-            "key": key["id"],
-            "author": key["author"],
-            "excerpt": key["content"][:120],
+            **_key_for(key),
             "candidates": [m["id"] for m in history],
-            "clues": build_clues(key),
+            "pool": pool,
             "jump": f"{prep['jump_base']}{history[0]['id']}" if prep.get("jump_base") else "",
-            "speech": f"I hid a key last night. It's on one of yesterday's messages. Good luck.",
+            "speech": "I hid a key last night. It's on one of yesterday's messages. Good luck.",
         }
 
     def ai_prompt(self, host: str, profile: str, script: dict, recent_scripts: list[dict]) -> str:
@@ -85,19 +95,50 @@ class HiddenKey(Format):
         return {**script, "speech": clean_line(data.get("speech"), 300)}
 
     def initial_state(self, script: dict, now: float) -> dict:
-        return {"started": now, "clues_shown": 0, "guesses": {}, "eliminated": [], "found_by": None}
+        return {"started": now, "clues_shown": 0, "guesses": {}, "eliminated": [], "found_by": None,
+                "current": _key_for_script(script), "deleted": [], "moves": 0, "key_deleted": False}
 
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("guesses", {}))
 
+    def current(self, ev: Event) -> dict:
+        return ev.state.get("current") or _key_for_script(ev.script)
+
+    # --- the key's message disappearing ---------------------------------
+
+    def watched_message(self, ev: Event) -> int | None:
+        return None if ev.state.get("key_deleted") else self.current(ev)["key"]
+
+    def on_message_missing(self, ev: Event) -> Outcome:
+        """The key's message was deleted: move the key to another of yesterday's messages."""
+        state = ev.state
+        gone = self.current(ev)["key"]
+        state.setdefault("deleted", []).append(gone)
+        excluded = set(state["deleted"]) | set(state["eliminated"])
+        options = [m for m in ev.script.get("pool", []) if m["id"] not in excluded]
+        if state["found_by"] or not options:
+            state["key_deleted"] = True
+            return Outcome(changed=True, bump=True)
+        state["moves"] = state.get("moves", 0) + 1
+        state["current"] = _key_for(random.Random(f"{ev.id}:{state['moves']}").choice(options))
+        state["guesses"] = {}
+        return Outcome(changed=True, bump=True)
+
+    # --- play ------------------------------------------------------------
+
     def debug(self, ev: Event) -> str:
         script, state = ev.script, ev.state
-        link = f"{script['jump'].rsplit('/', 1)[0]}/{script['key']}" if script.get("jump") else f"message ID {script['key']}"
+        cur = self.current(ev)
+        link = f"{script['jump'].rsplit('/', 1)[0]}/{cur['key']}" if script.get("jump") else f"message ID {cur['key']}"
         found = f"Found by **{state['found_by']}**." if state["found_by"] else "Not found yet."
+        if state.get("key_deleted"):
+            found = "⚠️ The key's message was deleted and there was nowhere left to move it. " + found
+        elif state.get("moves"):
+            found = f"Moved {state['moves']} time(s) after deletions. " + found
         return (
-            f"🔑 Key is on **{script['author']}**'s message: {link}\n> {script['excerpt']}\n"
+            f"🔑 Key is on **{cur['author']}**'s message: {link}\n> {cur['excerpt']}\n"
             f"{found} {len(state['guesses'])} hunter(s), {len(state['eliminated'])} ruled out, "
-            f"{state['clues_shown']}/{len(script['clues'])} clues shown, "
+            f"{state['clues_shown']}/{len(cur['clues'])} clues shown, "
             f"{len(script['candidates'])} candidate messages."
         )
 
@@ -106,7 +147,8 @@ class HiddenKey(Format):
 
     def on_reaction(self, ev: Event, reaction: ReactionIn) -> Outcome:
         state, script = ev.state, ev.script
-        if reaction.emoji != KEY or state["found_by"] or reaction.message_id not in script["candidates"]:
+        if (reaction.emoji != KEY or state["found_by"] or state.get("key_deleted")
+                or reaction.message_id not in script["candidates"]):
             return Outcome()
         uid = str(reaction.user_id)
         used = state["guesses"].get(uid, {"name": reaction.user_name, "count": 0})
@@ -114,11 +156,12 @@ class HiddenKey(Format):
             return Outcome()
         used["count"] += 1
         state["guesses"][uid] = used
-        if reaction.message_id == script["key"]:
+        cur = self.current(ev)
+        if reaction.message_id == cur["key"]:
             state["found_by"] = reaction.user_name
             return Outcome(changed=True, react=KEY, announce=(
-                f"{KEY} **{reaction.user_name}** found the key! It was on **{script['author']}**'s message: "
-                f"\"{script['excerpt']}\""
+                f"{KEY} **{reaction.user_name}** found the key! It was on **{cur['author']}**'s message: "
+                f"\"{cur['excerpt']}\""
             ))
         if reaction.message_id in state["eliminated"]:
             return Outcome(changed=True)
@@ -126,8 +169,11 @@ class HiddenKey(Format):
         return Outcome(changed=True, react=WRONG)
 
     def on_tick(self, ev: Event, now: datetime) -> Outcome:
-        state, clues = ev.state, ev.script["clues"]
-        if state["found_by"] or state["clues_shown"] >= due_count(state["started"], now, CLUE_INTERVAL_SECONDS, len(clues)):
+        state = ev.state
+        clues = self.current(ev)["clues"]
+        if state["found_by"] or state.get("key_deleted"):
+            return Outcome()
+        if state["clues_shown"] >= due_count(state["started"], now, CLUE_INTERVAL_SECONDS, len(clues)):
             return Outcome()
         state["clues_shown"] += 1
         return Outcome(changed=True, bump=True)
@@ -140,24 +186,40 @@ class HiddenKey(Format):
 
     def panel(self, ev: Event) -> Panel:
         state, script = ev.state, ev.script
+        cur = self.current(ev)
         where = f"[yesterday's messages]({script['jump']})" if script.get("jump") else "yesterday's messages"
-        if state["found_by"]:
-            description = (f"🏆 **{state['found_by']}** found it! It was on **{script['author']}**'s message:\n"
-                           f"> {script['excerpt']}")
+        if state["found_by"] and state.get("key_deleted"):
+            description = f"🏆 **{state['found_by']}** found it! (That message has since been deleted.)"
+        elif state["found_by"]:
+            description = (f"🏆 **{state['found_by']}** found it! It was on **{cur['author']}**'s message:\n"
+                           f"> {cur['excerpt']}")
+        elif state.get("key_deleted"):
+            description = (f"Every message {ev.host} could hide the key on has been deleted, so the hunt is off "
+                           "for today. Nobody wins this one.")
         else:
             description = (
                 f"Overnight, {ev.host} hid a key on one of {where} in this channel.\n"
                 f"React {KEY} to a message to guess. {GUESSES_EACH} guesses each. A {WRONG} means it's not there."
             )
-        clue_text = clue_list(script["clues"], state["clues_shown"], "None yet. One every two hours.")
-        fields = [(f"🔍 Clues ({state['clues_shown']}/{len(script['clues'])})", clue_text)]
-        if state["guesses"]:
+            if state.get("moves"):
+                description += (f"\n\n🔀 The key's message was deleted, so {ev.host} moved the key. "
+                                "The clues are new and everyone has fresh guesses.")
+        clue_text = clue_list(cur["clues"], state["clues_shown"], "None yet. One every two hours.")
+        fields = [(f"🔍 Clues ({state['clues_shown']}/{len(cur['clues'])})", clue_text)]
+        if state["guesses"] or state["eliminated"]:
             fields.append(("Hunt so far", f"{len(state['guesses'])} hunter(s), {len(state['eliminated'])} message(s) ruled out"))
         return Panel(f"{KEY} Hidden key", description, COLOR, tuple(fields))
 
     def recap(self, ev: Event) -> str:
-        state, script = ev.state, ev.script
+        state = ev.state
+        cur = self.current(ev)
         if state["found_by"]:
             return f"🌙 **Hidden key** is over. **{state['found_by']}** found it. {len(state['guesses'])} people hunted."
-        return (f"🌙 **Hidden key** is over. Nobody found it. It was on **{script['author']}**'s message: "
-                f"\"{script['excerpt']}\"")
+        if state.get("key_deleted"):
+            return "🌙 **Hidden key** is over. The messages with the key were deleted, so nobody could find it."
+        return (f"🌙 **Hidden key** is over. Nobody found it. It was on **{cur['author']}**'s message: "
+                f"\"{cur['excerpt']}\"")
+
+
+def _key_for_script(script: dict) -> dict:
+    return {"key": script["key"], "author": script["author"], "excerpt": script["excerpt"], "clues": script["clues"]}

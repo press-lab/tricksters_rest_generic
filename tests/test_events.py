@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import discord
 
-from event_cast import apply_cast, cast_prompt, fallback_character, personality_mix, pick_kind, used_names
+from event_cast import SOURCE_SPACING, fallback_character, load_roster, next_guest, rotation
 from event_engine import EventEngine, EventsConfig, in_window
 from event_formats import Event, Incoming
 from event_rules import RULES_BY_ID, RuleOfTheDay, _text
@@ -19,12 +19,6 @@ from event_visitor import FALLBACK_SECRETS, Visitor
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 CHANNEL = 1512294453921058846
-GUEST = {
-    "name": "Grumbleton", "title": "Keeper of Lost Socks", "emoji": "🧦",
-    "concept": "A tiny grump who guards every sock the dryer ever ate.",
-    "personality": "Suspicious of laundry. Secretly sentimental.", "voice": "Mutters, then shouts.",
-    "catchphrase": "Not MY sock.",
-}
 
 
 def check(rule_id: str, content: str, repeat: bool = False):
@@ -114,7 +108,44 @@ class SchedulingTests(unittest.TestCase):
         self.assertTrue(in_window(datetime(2026, 10, 24, 9, 0), cfg))
         self.assertTrue(in_window(datetime(2026, 10, 24, 23, 59), cfg))
 
-class GuestTests(unittest.TestCase):
+    def test_midnight_schedule_is_always_open(self):
+        cfg = SimpleNamespace(open_time=time(0, 0), close_time=None)
+        self.assertTrue(in_window(datetime(2026, 10, 24, 0, 0), cfg))
+        self.assertTrue(in_window(datetime(2026, 10, 24, 23, 59, 59), cfg))
+
+
+class RotationTests(unittest.TestCase):
+    def test_rotation_is_fixed_and_covers_everyone(self):
+        roster = load_roster()
+        order = rotation(roster)
+        self.assertEqual([g["name"] for g in order], [g["name"] for g in rotation(roster)], "same order every time")
+        self.assertEqual(sorted(g["name"] for g in order), sorted(g["name"] for g in roster))
+
+    def test_same_story_stays_spread_out(self):
+        order = rotation(load_roster())
+        clashes = 0
+        for i, guest in enumerate(order):
+            window = order[max(0, i - SOURCE_SPACING):i]
+            if guest.get("source") and guest["source"] in {g.get("source") for g in window}:
+                clashes += 1
+        self.assertLessEqual(clashes, 2, "at most a couple of forced clashes at the very end")
+
+    def test_next_guest_follows_the_last_host_and_wraps(self):
+        roster = load_roster()
+        order = [g["name"] for g in rotation(roster)]
+        self.assertEqual(next_guest(roster, [])["name"], order[0])
+        self.assertEqual(next_guest(roster, [order[4], order[2]])["name"], order[5], "newest host decides")
+        self.assertEqual(next_guest(roster, ["Somebody", order[-1]])["name"], order[0], "wraps around")
+
+    def test_missing_files_are_skipped(self):
+        roster = load_roster()
+        order = rotation(roster)
+        with tempfile.TemporaryDirectory() as tmp:
+            second = order[1]
+            Path(tmp, f"{second['name'].lower()}.txt").write_text("You are someone.", encoding="utf-8")
+            self.assertEqual(next_guest(roster, [], Path(tmp))["name"], second["name"])
+            self.assertIsNone(next_guest(roster, [], Path(tmp, "nothing-here")))
+
     def test_backup_guests_never_reuse_names(self):
         used = set()
         rng = random.Random(0)
@@ -122,50 +153,8 @@ class GuestTests(unittest.TestCase):
             guest = fallback_character(rng, used)
             self.assertNotIn(guest["name"].lower(), used)
             self.assertIn(guest["name"], guest["profile"])
+            self.assertIn("politics or religion", guest["profile"])
             used.add(guest["name"].lower())
-
-    def test_personality_mix_shapes_original_guests(self):
-        mix = personality_mix(random.Random(3))
-        prompt = cast_prompt("host a game", [], "original", mix)
-        self.assertIn(f"Enneagram {mix['enneagram']}", prompt)
-        self.assertIn(f"the {mix['archetype']}", prompt)
-        guest = apply_cast(dict(GUEST), set(), "original", mix)
-        self.assertEqual(guest["mix"], mix)
-        self.assertIn("Core motivation", guest["profile"])
-        self.assertIn("Never talk about politics or religion", guest["profile"])
-
-    def test_famous_guests(self):
-        self.assertIn("Never pick politicians", cast_prompt("host", [], "real"))
-        self.assertIn("books, films, TV", cast_prompt("host", [], "fictional"))
-        holmes = {**GUEST, "name": "Sherlock", "full_name": "Sherlock Holmes",
-                  "source_work": "the Sherlock Holmes stories", "title": "the Consulting Detective"}
-        guest = apply_cast(holmes, set(), "fictional")
-        self.assertIn("You are Sherlock Holmes from the Sherlock Holmes stories", guest["profile"])
-        self.assertIn("politics or religion", guest["profile"])
-        with self.assertRaises(ValueError, msg="the same person can't come back under another name"):
-            apply_cast({**holmes, "name": "Holmes"}, used_names([guest]), "fictional")
-        ross = {**GUEST, "name": "Ross", "full_name": "Bob Ross", "known_for": "painting on TV"}
-        self.assertIn("affectionate, good-natured impression of Bob Ross", apply_cast(ross, set(), "real")["profile"])
-        self.assertEqual(apply_cast({**GUEST, "name": "McGonagall"}, set())["name"], "McGonagall")
-
-    def test_kind_weights(self):
-        rng = random.Random(0)
-        kinds = [pick_kind(rng, {"original": 60, "fictional": 25, "real": 15}) for _ in range(400)]
-        self.assertGreater(kinds.count("original"), kinds.count("fictional"))
-        self.assertGreater(kinds.count("fictional"), kinds.count("real"))
-        self.assertGreater(kinds.count("real"), 0)
-        self.assertEqual({pick_kind(rng, {"original": 0, "fictional": 1, "real": 0}) for _ in range(20)}, {"fictional"})
-
-    def test_ai_guest_validated(self):
-        guest = apply_cast(dict(GUEST), set())
-        self.assertEqual(guest["source"], "ai")
-        self.assertIn("Keeper of Lost Socks", guest["profile"])
-        with self.assertRaises(ValueError):
-            apply_cast(dict(GUEST), {"grumbleton"})
-        with self.assertRaises(ValueError):
-            apply_cast({**GUEST, "name": "Two Words"}, set())
-        with self.assertRaises(ValueError):
-            apply_cast({**GUEST, "emoji": "sock"}, set())
 
 
 class FakeMessage:
@@ -203,6 +192,7 @@ class FakeChannel:
         self.deleted = []
         self.edits = []
         self.past = []
+        self.gone = set()
         self.refuse_embeds = False
         self._next_id = 1000
 
@@ -221,6 +211,11 @@ class FakeChannel:
                 yield message
 
     def get_partial_message(self, message_id):
+        return FakeMessage(message_id, self)
+
+    async def fetch_message(self, message_id):
+        if message_id in self.gone:
+            raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Message")
         return FakeMessage(message_id, self)
 
 
@@ -470,24 +465,27 @@ class FakeVoice:
 
 class EngineAITests(EngineBase):
     async def test_ai_written_visitor(self):
-        self.voice = FakeVoice(AI_VISITOR, guest=GUEST)
+        self.voice = FakeVoice(AI_VISITOR)
         self.engine = self.make_engine()
         self.engine.voice = self.voice
+        self.engine._roster = load_roster
+        order = rotation(load_roster())
         self.now = self.now.replace(hour=10)
         ev = await self.engine.start_now(CHANNEL, "visitor")
-        self.assertEqual(ev.host, "Grumbleton")
-        self.assertEqual(ev.script["character"]["source"], "ai")
+        guest = ev.script["character"]
+        self.assertEqual(ev.host, order[0]["name"], "first guest in the rotation")
+        self.assertEqual(guest["source"], "roster")
         self.assertEqual(ev.script["source"], "ai")
         self.assertEqual(ev.script["secret"], "volcanoes")
-        self.assertIn("Keeper of Lost Socks", self.voice.prompts[1], "script is written for the new guest")
-        self.assertEqual(self.voice.said[0], ("Grumbleton", "KROG IS HERE. KROG BRING ROCKS.", False))
-        self.assertIn("volcanoes", self.engine.character_context(CHANNEL, "Grumbleton"))
-        self.assertIsNone(self.engine.character_context(999, "Grumbleton"))
-        self.assertEqual(self.engine.guest_by_name("grumbleton")["title"], "Keeper of Lost Socks")
-        self.assertEqual(self.engine.guest_in(CHANNEL)["name"], "Grumbleton")
+        self.assertIn(guest["profile"].splitlines()[0], self.voice.prompts[0], "script is written for the guest")
+        self.assertEqual(self.voice.said[0], (ev.host, "KROG IS HERE. KROG BRING ROCKS.", False))
+        self.assertIn("volcanoes", self.engine.character_context(CHANNEL, ev.host))
+        self.assertIsNone(self.engine.character_context(999, ev.host))
+        self.assertEqual(self.engine.guest_by_name(ev.host.lower())["title"], order[0]["title"])
+        self.assertEqual(self.engine.guest_in(CHANNEL)["name"], ev.host)
 
         second = await self.engine.start_now(CHANNEL, "visitor")
-        self.assertNotEqual(second.host, "Grumbleton", "a guest is never used twice")
+        self.assertEqual(second.host, order[1]["name"], "the next guest in the rotation")
 
         hit = await self.say(7, "anyone seen a volcano?")
         self.assertEqual(hit.reactions, ["🎁"])

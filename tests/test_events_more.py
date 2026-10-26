@@ -1,3 +1,4 @@
+import dataclasses
 import random
 import unittest
 from datetime import datetime, timedelta
@@ -65,6 +66,28 @@ class HiddenKeyTests(unittest.TestCase):
         self.assertIn("**Ana** found the key", out.announce)
         self.assertIn("Ana", self.fmt.recap(self.ev))
         self.assertFalse(self.fmt.on_tick(self.ev, datetime.fromtimestamp(9 * 3600, PACIFIC)).changed)
+
+    def test_deleted_key_moves_with_new_clues_and_fresh_guesses(self):
+        self.fmt.on_reaction(self.ev, ReactionIn(9, "Ana", self.wrong, "🔑"))
+        old_key = self.ev.script["key"]
+        out = self.fmt.on_message_missing(self.ev)
+        self.assertTrue(out.bump)
+        current = self.ev.state["current"]
+        self.assertNotIn(current["key"], (old_key, self.wrong), "never the deleted or a ruled-out message")
+        self.assertEqual(self.ev.state["guesses"], {}, "everyone gets fresh guesses")
+        self.assertIn(current["author"], current["clues"][-1])
+        self.assertEqual(self.fmt.watched_message(self.ev), current["key"])
+        self.assertIn("moved the key", self.fmt.panel(self.ev).description)
+        self.assertIn(current["excerpt"], self.fmt.recap(self.ev), "the recap quotes the new message, not the deleted one")
+
+    def test_hunt_is_off_when_nothing_is_left(self):
+        for _ in range(len(self.ev.script["pool"])):
+            self.fmt.on_message_missing(self.ev)
+        self.assertTrue(self.ev.state["key_deleted"])
+        self.assertIsNone(self.fmt.watched_message(self.ev))
+        self.assertIn("hunt is off", self.fmt.panel(self.ev).description)
+        self.assertIn("deleted", self.fmt.recap(self.ev))
+        self.assertNotIn("some words", self.fmt.recap(self.ev))
 
     def test_clues_every_two_hours(self):
         self.assertFalse(self.fmt.on_tick(self.ev, datetime.fromtimestamp(3600, PACIFIC)).changed)
@@ -330,33 +353,55 @@ class RosterTests(unittest.TestCase):
         kinds = [g["kind"] for g in roster]
         self.assertEqual((kinds.count("fictional"), kinds.count("original")), (88, 12))
 
-    def test_every_roster_guest_has_a_personality_file(self):
+    def test_every_roster_guest_has_a_full_voice_contract(self):
         from event_cast import load_roster, roster_file, roster_guest
 
+        sections = ("Voice contract:", "- Rhythm:", "- Words:", "- Habits:", "- Never:", "- Mood:",
+                    "In the tavern:", "Lines in your voice:", "Rules:", "Length:")
+        lines = ("- Greeting:", "- Someone wins:", "- Someone loses:", "- Being teased:", "- Goodbye:")
         for entry in load_roster():
             path = roster_file(entry)
             self.assertTrue(path.exists(), f"missing {path.name}")
             text = path.read_text(encoding="utf-8")
             self.assertTrue(text.startswith("You are"), path.name)
-            for section in ("Core personality:", "Speaking style:", "Examples:", "Behavior rules:", "Response length:"):
+            story = "Your story (original):" if entry["kind"] == "original" else "From your story:"
+            for section in (story, *sections, *lines):
                 self.assertIn(section, text, f"{path.name} lacks {section}")
+            for leftover in ("skip it", "skip that", "(paraphrase", "no—", "keep it neutral"):
+                self.assertNotIn(leftover, text, f"{path.name} has a drafting note left in")
             guest = roster_guest(entry)
             self.assertIn("politics or religion", guest["profile"])
+            self.assertNotIn("short and playful", guest["profile"], "no shared tone that flattens voices")
+            self.assertIn("Never invent a location, clue or answer", guest["profile"])
+            self.assertNotIn("Giving a hint:", text, "example hints made guests invent fake clues")
             self.assertTrue(guest["emoji"] and guest["title"], entry["name"])
+            self.assertTrue(20 <= guest["max_words"] <= 120, f"{entry['name']} word limit {guest['max_words']}")
 
-    def test_pick_skips_used_and_recent_sources(self):
-        from event_cast import load_roster, pick_roster_guest
+    def test_voices_are_distinct(self):
+        import re as _re
+        from itertools import combinations
+        from event_cast import load_roster, roster_file
 
-        roster = load_roster()
-        pooh_and_eeyore = [e for e in roster if e.get("source") == "Winnie-the-Pooh"]
-        paddington = next(e for e in roster if e["name"] == "Paddington")
-        small = pooh_and_eeyore + [paddington]
-        for seed in range(10):
-            picked = pick_roster_guest(small, {"pooh"}, {"Winnie-the-Pooh"}, random.Random(seed))
-            self.assertEqual(picked["name"], "Paddington", "a fresh story wins over a recent one")
-        picked = pick_roster_guest(small, {"pooh", "paddington"}, {"Winnie-the-Pooh"}, random.Random(0))
-        self.assertEqual(picked["name"], "Eeyore", "a recent story is still fine once nothing else is left")
-        self.assertIsNone(pick_roster_guest(small, {"pooh", "paddington", "eeyore"}, set(), random.Random(0)))
+        def example_lines(text):
+            block = text.split("Lines in your voice:")[1].split("Rules:")[0]
+            return [_re.sub(r"\W+", " ", line.split(":", 1)[1]).lower().strip()
+                    for line in block.splitlines() if line.startswith("- ")]
+
+        def trigrams(lines):
+            words = " ".join(lines).split()
+            return {tuple(words[i:i + 3]) for i in range(len(words) - 2)}
+
+        voices = {e["name"]: example_lines(roster_file(e).read_text(encoding="utf-8")) for e in load_roster()}
+        seen = {}
+        for name, lines in voices.items():
+            for line in lines:
+                self.assertNotIn(line, seen, f"{name} and {seen.get(line)} share an example line")
+                seen[line] = name
+        grams = {name: trigrams(lines) for name, lines in voices.items()}
+        for a, b in combinations(grams, 2):
+            overlap = len(grams[a] & grams[b]) / max(1, min(len(grams[a]), len(grams[b])))
+            self.assertLess(overlap, 0.15, f"{a} and {b} sound too alike ({overlap:.0%} shared phrasing)")
+
 
 
 class FakeResponse:
@@ -428,31 +473,45 @@ class EngineFeatureTests(EngineBase):
         self.assertIn("already ended", ended)
         self.assertIn("/event start", ended)
 
-    async def test_roster_guests_come_first_and_never_repeat(self):
-        from event_cast import load_roster
+    async def test_guests_rotate_in_order_and_repeat(self):
+        from event_cast import load_roster, rotation
 
-        self.engine._roster = lambda: load_roster()[:3]
+        small = load_roster()[:3]
+        self.engine._roster = lambda: small
+        order = [g["name"] for g in rotation(small)]
         self.now = self.now.replace(hour=10)
-        names = []
-        for _ in range(3):
+        hosts = []
+        for _ in range(4):
             ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
-            guest = ev.script["character"]
-            self.assertEqual(guest["source"], "roster")
-            self.assertIn("Core personality:", guest["profile"])
-            names.append(ev.host)
-        self.assertEqual(sorted(names), sorted(e["name"] for e in load_roster()[:3]))
+            self.assertEqual(ev.script["character"]["source"], "roster")
+            self.assertIn("Voice contract:", ev.script["character"]["profile"])
+            hosts.append(ev.host)
+        self.assertEqual(hosts, order + order[:1], "goes through the rotation, then starts again")
+
+    async def test_falls_back_when_no_roster_guest_loads(self):
+        self.now = self.now.replace(hour=10)
         ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
-        self.assertNotEqual(ev.script["character"]["source"], "roster", "invents a guest once the roster is used up")
-        self.assertNotIn(ev.host, names)
+        self.assertEqual(ev.script["character"]["source"], "backup")
+        self.assertNotEqual(ev.host.lower(), "krog")
+
+    async def test_only_listed_admins(self):
+        manager = SimpleNamespace(id=5, guild_permissions=SimpleNamespace(manage_guild=True, administrator=False))
+        member = SimpleNamespace(id=6, guild_permissions=SimpleNamespace(manage_guild=False, administrator=False))
+        self.assertTrue(self.engine.is_admin(manager), "no list: anyone with Manage Server")
+        self.assertFalse(self.engine.is_admin(member))
+        self.engine.cfg = dataclasses.replace(self.cfg, admin_user_ids=frozenset({334192594953437186}))
+        self.assertFalse(self.engine.is_admin(manager), "with a list, Manage Server isn't enough")
+        self.assertTrue(self.engine.is_admin(SimpleNamespace(id=334192594953437186)))
 
     async def test_guests_command(self):
-        from event_cast import load_roster
+        from event_cast import load_roster, rotation
 
         self.engine._roster = load_roster
         text = self.engine.guests_text(CHANNEL)
-        self.assertIn("**Roster** (picked first): 100 guests, 0 used, 100 left.", text)
+        self.assertIn("**Rotation:** 100 guests in a fixed order", text)
+        self.assertIn("Next up is #1.", text)
         self.assertNotIn("Missing personality files", text)
-        self.assertIn("Kaladin", text)
+        self.assertIn(rotation(load_roster())[0]["name"], text)
         self.now = self.now.replace(hour=10)
         ev = await self.engine.start_now(CHANNEL, "rule_of_the_day")
         text = self.engine.guests_text(CHANNEL)
@@ -494,6 +553,27 @@ class EngineFeatureTests(EngineBase):
         await self.engine.handle_reaction(CHANNEL, ev.script["key"], 5, "Ana", "🔑")
         self.assertEqual(ev.state["found_by"], "Ana")
         self.assertTrue(any(isinstance(s, str) and "found the key" in s for s in self.channel.sent))
+
+    async def test_deleted_key_message_moves_the_key(self):
+        yesterday = datetime(2026, 10, 23, 15, 0, tzinfo=PACIFIC)
+        for i in range(12):
+            author = SimpleNamespace(id=i, display_name=f"Person{i}", bot=False)
+            msg = FakeMessage(700 + i, self.channel, f"some words here {i}", author)
+            msg.created_at = yesterday + timedelta(minutes=i)
+            self.channel.past.append(msg)
+        self.now = datetime(2026, 10, 24, 10, 0, tzinfo=PACIFIC)
+        ev = await self.engine.start_now(CHANNEL, "hidden_key")
+        first_key = ev.script["key"]
+        self.channel.gone.add(first_key)
+        self.clock += 601
+        await self.engine.tick(CHANNEL)
+        new_key = ev.state["current"]["key"]
+        self.assertNotEqual(new_key, first_key, "the key moved to another message")
+        self.assertIn(new_key, ev.script["candidates"])
+        await self.engine.handle_reaction(CHANNEL, first_key, 5, "Ana", "🔑")
+        self.assertIsNone(ev.state["found_by"], "the deleted message no longer holds the key")
+        await self.engine.handle_reaction(CHANNEL, new_key, 5, "Ana", "🔑")
+        self.assertEqual(ev.state["found_by"], "Ana")
 
     async def test_hidden_key_unavailable_without_history(self):
         self.now = self.now.replace(hour=10)

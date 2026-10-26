@@ -93,8 +93,6 @@ class ReactionIn:
 class Format:
     name: str = ""
     label: str = ""
-    # What the day's one-off guest does in this format; shapes the character the AI invents.
-    host_role: str = "host a game in the channel for the day"
     # Engine fetches yesterday's messages into prep["history"] before make_script.
     needs_history: bool = False
 
@@ -120,6 +118,14 @@ class Format:
     def debug(self, ev: Event) -> str:
         """The hidden answers, for admins testing the event."""
         return "Nothing hidden in this format."
+
+    def watched_message(self, ev: Event) -> int | None:
+        """A message the event depends on; the engine checks it still exists."""
+        return None
+
+    def on_message_missing(self, ev: Event) -> Outcome:
+        """The watched message was deleted."""
+        return Outcome()
 
     def ai_prompt(self, host: str, profile: str, script: dict, recent_scripts: list[dict]) -> str | None:
         return None
@@ -206,6 +212,6 @@ def speech_prompt(host: str, profile: str, situation: str) -> str:
     )
 
 
-def trim_profile(profile: str, limit: int = 3500) -> str:
+def trim_profile(profile: str, limit: int = 6000) -> str:
     profile = profile.strip()
     return profile if len(profile) <= limit else profile[:limit].rsplit("\n", 1)[0] + "\n…"

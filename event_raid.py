@@ -103,7 +103,6 @@ def _ts(seconds: float) -> str:
 class RaidBoss(Format):
     name = "raid_boss"
     label = "Raid boss"
-    host_role = "warn everyone that a ridiculous monster is attacking and rally them to fight it"
 
     # --- script -----------------------------------------------------------
 

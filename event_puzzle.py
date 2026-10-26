@@ -74,7 +74,6 @@ def render(board: list[int]) -> str:
 class SharedPuzzle(Format):
     name = "shared_puzzle"
     label = "Shared puzzle"
-    host_role = "scramble a sliding tile puzzle and dare the whole channel to solve it together"
 
     def make_script(self, host: str, rng: random.Random, recent_scripts: list[dict], prep: dict | None = None) -> dict:
         return {"board": scramble(rng, SIZES[0]),

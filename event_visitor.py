@@ -96,7 +96,6 @@ def secret_pattern(words: list[str], loose: bool = False) -> re.Pattern:
 class Visitor(Format):
     name = "visitor"
     label = "The Visitor"
-    host_role = "wander the channel all day chatting with people, secretly hoping someone brings up the one thing they love"
 
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("finders", {})) + ev.state.get("talks", 0)

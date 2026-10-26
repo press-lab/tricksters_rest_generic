@@ -1337,7 +1337,7 @@ def guest_personality(guest: dict) -> Personality:
             exhausted_messages=_GUEST_EXHAUSTED,
             lore_cards=(),
             lore_cards_file=None,
-            response_style=ResponseStyle(min_words=3, max_words=60),
+            response_style=ResponseStyle(min_words=1, max_words=int(guest.get("max_words", 60))),
             hidden=True,
             trigger_users=frozenset(),
             ignore_chance=0,
