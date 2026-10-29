@@ -95,3 +95,6 @@ sticky_min_messages = 6            # repost the panel at the bottom after this m
 sticky_cooldown_seconds = 120      # ...but no more often than this
 creature = true                    # a channel pet with a daily need that grows over weeks
 admin_user_ids = []                # only these users can run /event commands (empty = anyone with Manage Server)
+# Formats left out of the daily rotation (still startable by hand with /event start for testing).
+# Options: rule_of_the_day, visitor, hidden_key, raid_boss, shared_puzzle
+disabled_formats = []

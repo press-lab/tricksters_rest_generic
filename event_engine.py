@@ -78,6 +78,7 @@ class EventsConfig:
     sticky_cooldown_seconds: float
     creature: bool = True
     admin_user_ids: frozenset[int] = frozenset()
+    disabled_formats: frozenset[str] = frozenset()
 
 
 def _parse_time(value) -> time | None:
@@ -99,6 +100,7 @@ def load_events_config(raw: dict) -> EventsConfig:
         sticky_cooldown_seconds=float(raw.get("sticky_cooldown_seconds", 120)),
         creature=bool(raw.get("creature", True)),
         admin_user_ids=frozenset(int(u) for u in raw.get("admin_user_ids", [])),
+        disabled_formats=frozenset(str(f) for f in raw.get("disabled_formats", [])),
     )
 
 
@@ -256,6 +258,9 @@ class EventEngine:
         closes = _clock_label(self.cfg.close_time) if self.cfg.close_time else "midnight"
         lines = [f"🕒 Now {_clock_label(now.time())} {zone}. Events run {opens} to {closes} {zone} "
                  f"({'open now' if in_window(now, self.cfg) else 'closed now'})."]
+        off = [f.label for f in FORMATS.values() if f.name in self.cfg.disabled_formats]
+        if off:
+            lines.append(f"🚫 Turned off (not in the daily rotation): {', '.join(off)}.")
 
         ev = self.active(channel_id)
         if ev is not None:
@@ -626,7 +631,11 @@ class EventEngine:
                 logger.warning("%s can't run in %s today", fmt.name, channel_id)
                 return None
         else:
-            fmt = pick_format(recent, self._rng, [f for f in FORMATS.values() if f.available(prep)])
+            on = [f for f in FORMATS.values() if f.available(prep) and f.name not in self.cfg.disabled_formats]
+            if not on:
+                logger.warning("Every event format is turned off or unavailable in %s", channel_id)
+                return None
+            fmt = pick_format(recent, self._rng, on)
         guest = self._cast(channel_id)
         host = guest["name"]
         recent_scripts = [e.script for e in recent if e.format_name == fmt.name]
@@ -825,8 +834,11 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
         return False
 
     @group.command(name="start", description="End this channel's current event and start a new one now.")
-    @app_commands.describe(kind="Which event to run (random if left empty)")
-    @app_commands.choices(kind=[app_commands.Choice(name=f.label, value=f.name) for f in FORMATS.values()])
+    @app_commands.describe(kind="Which event to run (random if left empty; ones marked off still work for testing)")
+    @app_commands.choices(kind=[
+        app_commands.Choice(name=f.label + (" (off)" if f.name in engine.cfg.disabled_formats else ""), value=f.name)
+        for f in FORMATS.values()
+    ])
     async def start(interaction: discord.Interaction, kind: app_commands.Choice[str] | None = None) -> None:
         if await refuse(interaction):
             return

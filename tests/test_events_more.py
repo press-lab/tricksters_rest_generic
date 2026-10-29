@@ -494,6 +494,17 @@ class EngineFeatureTests(EngineBase):
         self.assertEqual(ev.script["character"]["source"], "backup")
         self.assertNotEqual(ev.host.lower(), "krog")
 
+    async def test_turned_off_formats_stay_out_of_rotation(self):
+        self.engine.cfg = dataclasses.replace(self.cfg, disabled_formats=frozenset({"raid_boss", "shared_puzzle"}))
+        self.now = self.now.replace(hour=10)
+        for seed in range(12):
+            self.engine._rng = random.Random(seed)
+            ev = await self.engine.start_now(CHANNEL)
+            self.assertNotIn(ev.format_name, ("raid_boss", "shared_puzzle"))
+        ev = await self.engine.start_now(CHANNEL, "raid_boss")
+        self.assertEqual(ev.format_name, "raid_boss", "still startable by hand for testing")
+        self.assertIn("Turned off (not in the daily rotation): Raid boss, Shared puzzle", self.engine.status_text(CHANNEL))
+
     async def test_only_listed_admins(self):
         manager = SimpleNamespace(id=5, guild_permissions=SimpleNamespace(manage_guild=True, administrator=False))
         member = SimpleNamespace(id=6, guild_permissions=SimpleNamespace(manage_guild=False, administrator=False))
