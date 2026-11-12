@@ -69,6 +69,24 @@ lore_cards_file = ""
 min_words = 3
 max_words = 60
 
+[[personality.characters]]
+name = "Vegeta"
+enabled = true
+hidden = false
+trigger_users = []
+ignore_chance = 0
+lore_file = "vegeta.txt"
+lore_cards_file = "vegeta_lore.toml"
+beloved_name = "Reynaud"
+beloved_user_id = 334192594953437186
+exhausted_messages = [
+  "Enough. I have training to finish. Come back later.",
+  "Even a Saiyan needs a meal. You'll have to wait.",
+]
+[personality.characters.response_style]
+min_words = 3
+max_words = 100
+
 [trivia]
 enabled = true
 host = "Bob"                       # must match a character name
