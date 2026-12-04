@@ -23,7 +23,7 @@ from datetime import datetime
 
 from event_formats import (
     Button, ButtonResult, Event, Format, Incoming, Outcome, Panel, Press,
-    clean_line, clean_list, due_count, trim_profile,
+    clean_line, clean_list, due_count, season_note, trim_profile,
 )
 
 MAX_HP = 600
@@ -120,7 +120,7 @@ class RaidBoss(Format):
             "counterattacks, and get a critical hit by saying its secret weakness in chat.\n\n"
             f"{host}'s profile (for {host}'s voice only):\n{trim_profile(profile)}\n\n"
             "Make the boss funny and specific, not generic fantasy. Its weakness should be something people "
-            f"could plausibly say in casual chat.\n{avoid}"
+            f"could plausibly say in casual chat.\n{avoid}{season_note(script)}"
             "Reply with only a JSON object with these keys:\n"
             '"boss": its name, under 40 characters.\n'
             '"emoji": one emoji for it.\n'

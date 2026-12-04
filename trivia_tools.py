@@ -413,9 +413,21 @@ def extract_question_args(text: str) -> dict:
     return args
 
 
+def question_tags(q: Question, topic: str | None = None) -> str:
+    return " · ".join(x for x in (q.category, topic, q.difficulty.capitalize() if q.difficulty else "") if x)
+
+
 def format_question(q: Question, topic: str | None = None) -> str:
-    tags = " · ".join(x for x in (q.category, topic, q.difficulty.capitalize() if q.difficulty else "") if x)
-    return f"🎯 **TRIVIA** · {tags}\n> {q.question}\n*First correct answer in chat wins.*"
+    return f"🎯 **TRIVIA** · {question_tags(q, topic)}\n> {q.question}\n*First correct answer in chat wins.*"
+
+
+@dataclass(frozen=True)
+class Card:
+    """A question just posted. The Discord layer shows it as an embed with Hint/Next buttons."""
+    round_id: int
+    question: Question
+    topic: str | None
+    text: str  # the plain-text form (format_question), used when an embed can't be sent
 
 
 def format_table(title: str, key_header: str, rows: list[tuple[str, int]], limit: int = 25) -> str:
@@ -449,6 +461,7 @@ class ToolSession:
     outcomes: list[tuple[str, dict]] = field(default_factory=list)
     results: list[RoundResult] = field(default_factory=list)
     posted_question: bool = False
+    card: Card | None = None  # set when this turn posted a question
     allow_new_question: bool = True
     request_text: str = ""
     # Set when the player asked for a subject we don't have, so the model can't quietly swap in a random one.
@@ -492,14 +505,22 @@ class ToolSession:
         if self.posted_question:
             return {"error": "A question was already posted this turn."}
         selection = None
-        if not category and self.request_text and not wants_random(self.request_text):
+        winter = self.bank.is_winter_channel(self.channel_id)
+        if winter:
+            # December dry run: every question here is winter, whatever subject was asked for.
+            if category:
+                self.blocks.append("🎄 It's winter-question season in here, so this one's festive!")
+            category = None
+        if winter:
+            pass
+        elif not category and self.request_text and not wants_random(self.request_text):
             # The model didn't pass a subject; use one the player clearly named ("a video game question").
             category = find_topic(self.request_text) or extract_subject(self.request_text)
-        if not category and self.reuse_subject and self.last_subject:
+        if not winter and not category and self.reuse_subject and self.last_subject:
             category = self.last_subject  # the channel keeps its subject until someone picks another
         if category:
             selection = self.bank.resolve(category)
-        if category is None and selection is None and self.missing_subject:
+        if category is None and selection is None and self.missing_subject and not winter:
             return {
                 "error": f"The player asked for '{self.missing_subject}', which isn't in the bank. Don't substitute "
                 "a random question. Tell them it's not available and suggest a category or topic they could pick.",
@@ -534,11 +555,13 @@ class ToolSession:
             previous = live.question.answer
             self.blocks.append(f"📢 Previous answer: **{previous}**")
 
-        self.bank.start_round(self.channel_id, q, self.speaker_id, self.speaker_name)
+        rnd = self.bank.start_round(self.channel_id, q, self.speaker_id, self.speaker_name)
         self.posted_question = True
         self.chosen_subject = category if selection is not None else None
         self.missing_subject = None
-        self.blocks.append(format_question(q, selection.label if selection and selection.kind != "category" else None))
+        topic = selection.label if selection and selection.kind != "category" else None
+        self.blocks.append(format_question(q, topic))
+        self.card = Card(rnd.id, q, topic, self.blocks[-1])
         return {
             "status": "posted",
             "subject": selection.label if selection else "random",

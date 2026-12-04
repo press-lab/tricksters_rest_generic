@@ -123,6 +123,10 @@ class Format:
         """A message the event depends on; the engine checks it still exists."""
         return None
 
+    def keep_panel_visible(self, ev: Event) -> bool:
+        """Whether to repost the panel when buried or missing."""
+        return True
+
     def on_message_missing(self, ev: Event) -> Outcome:
         """The watched message was deleted."""
         return Outcome()
@@ -210,6 +214,18 @@ def speech_prompt(host: str, profile: str, situation: str) -> str:
         "No name label, no quotes.\n"
         'Reply with only JSON: {"speech": "..."}'
     )
+
+
+WINTER_NOTE = (
+    "It's December and the whole server is being festive, so keep everything winter-themed: snow, cold "
+    "weather, cozy things, holiday food, decorations, gifts, and winter customs from around the world. "
+    "Keep it playful and family-friendly, with no politics or religion."
+)
+
+
+def season_note(script: dict) -> str:
+    """A line for AI prompts when the event's guest is a December visitor; nothing otherwise."""
+    return f"{WINTER_NOTE}\n" if script.get("season") == "december" else ""
 
 
 def trim_profile(profile: str, limit: int = 6000) -> str:

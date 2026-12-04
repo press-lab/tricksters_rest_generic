@@ -377,6 +377,10 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             patch.object(trivia_host, "_bank", self.bank),
             patch.object(trivia_host, "host_personality", return_value=self.personality),
             patch.object(trivia_host, "ask_llm", return_value="DING DING DING!"),
+            # These tests cover the normal ("full") model mode, whatever bot_config.toml sets live.
+            patch.object(trivia_host, "LLM_MODE", "full"),
+            patch.object(trivia_host, "FREE_ONLY", False),
+            patch.object(trivia_host, "MODEL_TALKS", True),
         ]
         for p in self.patches:
             p.start()

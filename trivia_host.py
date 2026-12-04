@@ -15,11 +15,13 @@ LLM call unless the grader says it's a close call.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import logging
 import random
 import re
 import time
 
+import december_mode
 from config import BASE_DIR, Personality, load_bot_config, settings
 from llm import BudgetExhausted, ToolsUnsupported, ask_llm, ask_llm_raw, ask_llm_with_tools
 import lore as lore_module
@@ -112,6 +114,8 @@ def bank() -> TriviaBank:
     global _bank
     if _bank is None:
         _bank = TriviaBank(DB_PATH, NO_REPEAT_WINDOW)
+        _bank.winter_channels = december_mode.TEST_CHANNEL_IDS
+        _bank.winter_everywhere = december_mode.in_december
         sync_data_dir(_bank)
         logger.info("Trivia bank ready: %d questions", _bank.question_count())
         if POINTS_ENABLED:
@@ -188,6 +192,9 @@ def sync_data_dir(target: TriviaBank) -> None:
             continue
         target.set_meta(key, stamp)
         logger.info("Imported %s: %s", path.name, report)
+    parked = target.park_winter()
+    if parked:
+        logger.info("Parked %d winter question(s): only the December test channel can draw them", parked)
 
 
 def is_host(personality: Personality | None) -> bool:
@@ -376,9 +383,31 @@ def _clean_host_text(text: str) -> str:
     return text.strip()
 
 
-def _compose(text: str, blocks: list[str]) -> str:
+class TriviaReply(str):
+    """A reply that is plain text for every existing caller, plus the question card it posted (if any).
+
+    The text still contains the card's plain-text form, so anything that can't show an embed
+    (terminal, no Embed Links permission) keeps working unchanged.
+    """
+    card: trivia_tools.Card | None = None
+    won_round_id: int | None = None  # a correct answer ended this round: the reply gets a Next button
+
+
+def _won(session: ToolSession) -> int | None:
+    """Round id of a correct answer this turn, unless the turn also posted a new question."""
+    if session.card is not None:
+        return None
+    won = [r.round_id for r in session.results if r.outcome == "correct"]
+    return won[-1] if won else None
+
+
+def _compose(text: str, blocks: list[str], card: trivia_tools.Card | None = None,
+             won_round_id: int | None = None) -> TriviaReply:
     text = _clean_host_text(text)
-    return "\n\n".join(part for part in (text, *blocks) if part)
+    reply = TriviaReply("\n\n".join(part for part in (text, *blocks) if part))
+    reply.card = card
+    reply.won_round_id = won_round_id
+    return reply
 
 
 async def _flavor(personality: Personality, event: str, canned_key) -> str:
@@ -440,7 +469,7 @@ async def respond(
         result = await asyncio.to_thread(session.run, "check_answer", {"answer": raw_prompt})
         if result.get("correct"):
             event = _win_event(session, raw_prompt)
-            return _compose(await _flavor(personality, event, "win"), session.blocks)
+            return _compose(await _flavor(personality, event, "win"), session.blocks, session.card, _won(session))
         if result.get("limited"):
             return REACT_LIMIT
         if result.get("attempt"):
@@ -467,7 +496,7 @@ async def respond(
         key = _last_call(session) if session.calls else "chat"
         if key == "check_answer":
             key = "chat"
-        return _compose(random.choice(_CANNED.get(key) or _CANNED[None]), session.blocks)
+        return _compose(random.choice(_CANNED.get(key) or _CANNED[None]), session.blocks, session.card, _won(session))
 
     # 3. Agent loop with tools.
     try:
@@ -484,7 +513,7 @@ async def respond(
     except BudgetExhausted:
         logger.info("Trivia host: LLM unavailable, using deterministic routing")
         session.run_fallback(raw_prompt, recent)
-        return _compose(random.choice(_CANNED.get(_last_call(session)) or _CANNED[None]), session.blocks)
+        return _compose(random.choice(_CANNED.get(_last_call(session)) or _CANNED[None]), session.blocks, session.card, _won(session))
     except ToolsUnsupported:
         text = None
     except Exception:
@@ -501,8 +530,8 @@ async def respond(
                 return _compose(random.choice(_CANNED["chat"]), [])
             return _compose(await asyncio.to_thread(ask_llm, llm_prompt, personality, context), [])
         if FREE_ONLY:
-            return _compose(random.choice(_CANNED.get(_last_call(session)) or _CANNED[None]), session.blocks)
-        return _compose(await _flavor(personality, session.event_summary(), _last_call(session)), session.blocks)
+            return _compose(random.choice(_CANNED.get(_last_call(session)) or _CANNED[None]), session.blocks, session.card, _won(session))
+        return _compose(await _flavor(personality, session.event_summary(), _last_call(session)), session.blocks, session.card, _won(session))
 
     if session.queued:
         return _queued_reply(session)  # the model's words about a "new question" can't be trusted here
@@ -544,7 +573,7 @@ async def respond(
 
     _remember_subject(channel_id, session)
     _explain_missing(session)
-    return _compose(text, session.blocks)
+    return _compose(text, session.blocks, session.card, _won(session))
 
 
 _CARD_ACTIONS = ("get_question", "give_hint", "reveal_answer")
@@ -627,7 +656,7 @@ async def answer_from_channel(channel_id: int, author, content: str) -> str | No
     personality = host_personality()
     event = _win_event(session, guess)
     flavor = await _flavor(personality, event, "win") if personality else trivia_lines.win_line()
-    return _compose(flavor, session.blocks)
+    return _compose(flavor, session.blocks, session.card, _won(session))
 
 
 async def run_slash(channel_id: int, author, tool: str, args: dict | None = None) -> str:
@@ -640,7 +669,55 @@ async def run_slash(channel_id: int, author, tool: str, args: dict | None = None
         if extra:
             msg += "\nTry: " + ", ".join(extra)
         return msg
-    return _compose(random.choice(_CANNED.get(tool) or _CANNED[None]), session.blocks)
+    return _compose(random.choice(_CANNED.get(tool) or _CANNED[None]), session.blocks, session.card, _won(session))
+
+
+@dataclass
+class Press:
+    """What a Hint/Next button press did. `stale` means the question is already over."""
+    stale: bool = False
+    ended: bool = False                  # stale, but it was the latest question, so Next still works
+    error: str | None = None
+    hints_used: int = 0
+    answer: str | None = None            # the card's answer (Hint: to build hints; Next: revealed)
+    reply: TriviaReply | None = None     # Next: the new question (and any notices)
+
+
+async def press(channel_id: int, author, action: str, round_id: int) -> Press:
+    """Hint / Next buttons on a question card: deterministic, zero LLM calls."""
+    live = bank().active_round(channel_id)
+    if live is None:
+        # The question was answered or skipped. Its card can still ask for the next one,
+        # as long as it is the channel's latest round (nobody has moved on already).
+        last = bank().last_round(channel_id)
+        if last is not None and last[0].id == round_id:
+            if action != "next":
+                return Press(stale=True, ended=True)
+            session = _session(channel_id, author)
+            await asyncio.to_thread(session.run, "get_question")
+            _remember_subject(channel_id, session)
+            reply = _compose(random.choice(_CANNED["get_question"]), session.blocks, session.card, _won(session))
+            return Press(reply=reply)
+        return Press(stale=True)
+    if live.id != round_id:
+        return Press(stale=True)
+    session = _session(channel_id, author)
+    if action == "hint":
+        result = await asyncio.to_thread(session.run, "give_hint")
+        if "error" in result:
+            return Press(error=result["error"], hints_used=live.hints_used, answer=live.question.answer)
+        return Press(hints_used=result["hint_level"], answer=live.question.answer)
+    if action == "next":
+        # Closing the old round first means the "someone else's question is still live" rule can't block it.
+        closed = await asyncio.to_thread(session.run, "reveal_answer")
+        if "error" in closed:
+            return Press(stale=True)
+        session.blocks.clear()  # the answer is shown on the old card
+        await asyncio.to_thread(session.run, "get_question")
+        _remember_subject(channel_id, session)
+        reply = _compose(random.choice(_CANNED["get_question"]), session.blocks, session.card, _won(session))
+        return Press(answer=closed["answer"], reply=reply)
+    return Press(error="Unknown button.")
 
 
 

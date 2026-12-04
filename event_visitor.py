@@ -11,7 +11,8 @@ import re
 from datetime import datetime
 
 from event_formats import (
-    Event, Format, Incoming, Outcome, Panel, clean_line, clean_list, clue_list, due_count, trim_profile,
+    Event, Format, Incoming, Outcome, Panel, clean_line, clean_list, clue_list, due_count, season_note,
+    trim_profile,
 )
 
 CLUE_INTERVAL_SECONDS = 3 * 3600
@@ -85,6 +86,66 @@ FALLBACK_LINES = {
     "farewell": "That's my cue. Thanks for having me.",
 }
 
+# December visitors (guest["season"] == "december") draw their backup secret from these instead.
+WINTER_SECRETS: tuple[dict, ...] = (
+    {"secret": "hot cocoa", "emoji": "☕",
+     "secret_words": ["cocoa", "chocolate", "marshmallow", "marshmallows", "latte", "cider", "cocoas"],
+     "clues": ["Both hands are wrapped around something that isn't there.",
+               "Keeps blowing gently across an empty cup.",
+               "Has a tiny soft white puff tucked in one pocket."]},
+    {"secret": "snowmen", "emoji": "⛄",
+     "secret_words": ["snowman", "snowmen", "snow", "snowball", "snowballs", "snowflake", "snowflakes", "flurries"],
+     "clues": ["Keeps asking whether anyone has a spare carrot.",
+               "Looked sadly at the sun, then at the thermostat.",
+               "Stacked three round things in the corner and wandered off."]},
+    {"secret": "ice skating", "emoji": "⛸️",
+     "secret_words": ["skate", "skates", "skating", "skater", "skaters", "rink", "figure", "axel"],
+     "clues": ["Glides across the floor in socks, very slowly.",
+               "Practices tiny spins, then pretends that never happened.",
+               "Is carrying boots with thin metal edges."]},
+    {"secret": "gingerbread", "emoji": "🍪",
+     "secret_words": ["gingerbread", "ginger", "gumdrop", "gumdrops", "icing", "frosting", "molasses"],
+     "clues": ["Smells strongly of cinnamon and something dark and sweet.",
+               "Built a small house out of crackers, then looked guilty.",
+               "Keeps eyeing the little round candy buttons."]},
+    {"secret": "holiday lights", "emoji": "💡",
+     "secret_words": ["lights", "bulbs", "bulb", "twinkle", "twinkling", "tinsel", "garland", "wreath"],
+     "clues": ["Is sorting out a very long cord that nobody gave them.",
+               "Keeps measuring the edge of the ceiling with their eyes.",
+               "Flinched when someone mentioned a fuse."]},
+    {"secret": "sledding", "emoji": "🛷",
+     "secret_words": ["sled", "sleds", "sledding", "sledge", "toboggan", "tobogganing", "sleigh"],
+     "clues": ["Looks at every hill like it owes them something.",
+               "Has a flat plastic thing strapped to their back.",
+               "Keeps asking exactly how steep things are."]},
+    {"secret": "cozy knitwear", "emoji": "🧣",
+     "secret_words": ["scarf", "scarves", "mitten", "mittens", "beanie", "sweater", "sweaters", "knitting", "yarn"],
+     "clues": ["Wiggles their fingers like they're thawing out.",
+               "Is wearing three of something on their feet at once.",
+               "Keeps fussing with a very long, very soft thing around their neck."]},
+    {"secret": "candy canes", "emoji": "🍬",
+     "secret_words": ["candy", "canes", "cane", "peppermint", "peppermints", "minty"],
+     "clues": ["Keeps turning a striped stick over in their hand.",
+               "Smells faintly of very strong toothpaste.",
+               "Hooked something on a doorknob and smiled about it."]},
+    {"secret": "the fireplace", "emoji": "🔥",
+     "secret_words": ["fireplace", "fireplaces", "fire", "fires", "hearth", "chimney", "firewood", "embers"],
+     "clues": ["Holds their hands out toward nothing in particular.",
+               "Asked where the nearest stack of split timber is.",
+               "Sighs happily at the sound of a pop and a crackle."]},
+)
+WINTER_GIFTS = (
+    "a snow globe with a tiny storm in it", "one very long knitted scarf", "a candy cane that never gets shorter",
+    "a jar of sparkly frost", "a mitten with no match", "a paper snowflake with your name hidden in it",
+    "a bell that only rings when it snows", "a tiny wrapped box that rattles cheerfully",
+)
+WINTER_LINES = {
+    "arrival": "Brr! Is this seat taken? Winter followed me in, so shut the door gently.",
+    "mood": "cozy and a little frosty",
+    "found_line": "Oh! You get it! Nobody ever gets it. Here, something for the season.",
+    "farewell": "Time to go. Stay warm, all of you.",
+}
+
 
 def secret_pattern(words: list[str], loose: bool = False) -> re.Pattern:
     """loose=True also catches longer words built on a secret word, for checking clues."""
@@ -109,12 +170,14 @@ class Visitor(Format):
         )
 
     def make_script(self, host: str, rng: random.Random, recent_scripts: list[dict], prep: dict | None = None) -> dict:
+        winter = (prep or {}).get("season") == "december"
+        secrets = WINTER_SECRETS if winter else FALLBACK_SECRETS
         recent = {s.get("secret") for s in recent_scripts[:_RECENT_SECRETS_AVOIDED]}
-        choices = [s for s in FALLBACK_SECRETS if s["secret"] not in recent] or list(FALLBACK_SECRETS)
+        choices = [s for s in secrets if s["secret"] not in recent] or list(secrets)
         secret = rng.choice(choices)
-        gifts = list(FALLBACK_GIFTS)
+        gifts = list(WINTER_GIFTS if winter else FALLBACK_GIFTS)
         rng.shuffle(gifts)
-        return {**FALLBACK_LINES, **secret, "gifts": gifts[:6]}
+        return {**(WINTER_LINES if winter else FALLBACK_LINES), **secret, "gifts": gifts[:6]}
 
     def ai_prompt(self, host: str, profile: str, script: dict, recent_scripts: list[dict]) -> str:
         recent = [s["secret"] for s in recent_scripts[:_RECENT_SECRETS_AVOIDED] if s.get("secret")]
@@ -126,7 +189,7 @@ class Visitor(Format):
             f"{host} secretly loves one specific thing. Players win gifts by bringing it up in chat without "
             f"being told what it is. Pick something specific and fun that suits {host} and that people could "
             "plausibly mention in casual chat.\n"
-            f"{avoid}"
+            f"{avoid}{season_note(script)}"
             "Reply with only a JSON object with these keys:\n"
             '"secret": the thing, 1-3 words.\n'
             '"secret_words": 8-12 lowercase single words that count as mentioning it. Avoid common everyday words.\n'

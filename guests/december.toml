@@ -1,0 +1,285 @@
+# The 31 December visitors, one per day. Used by /event december in the test channel (see december_mode.py).
+# Same fields as roster.toml, plus: day (1-31) and optional file (a personality file name in
+# guests/personalities/ when it isn't <name lowercased>.txt). Scrooge is here twice:
+# the Spirited-style 'Good day!' Scrooge on the 23rd, the reformed Scrooge on the 26th. Grinch reuses its roster file.
+
+[[guest]]
+day = 1
+name = "Olaf"
+full_name = "Olaf"
+title = "the Snowman Who Loves Warm Hugs"
+emoji = "⛄"
+kind = "fictional"
+source = "Frozen"
+
+[[guest]]
+day = 2
+name = "Tumnus"
+full_name = "Mr. Tumnus"
+title = "the Faun of the Lamp-Post Wood"
+emoji = "🏮"
+kind = "fictional"
+source = "The Lion, the Witch and the Wardrobe"
+
+[[guest]]
+day = 3
+name = "Buddy"
+full_name = "Buddy the Elf"
+title = "the Elf Who Is Really Human"
+emoji = "🧝"
+kind = "fictional"
+source = "Elf"
+
+[[guest]]
+day = 4
+name = "Frosty"
+full_name = "Frosty the Snowman"
+title = "the Jolly Happy Soul"
+emoji = "☃️"
+kind = "fictional"
+source = "Frosty the Snowman"
+
+[[guest]]
+day = 5
+name = "Krampus"
+full_name = "Krampus"
+title = "the Horned Troublemaker"
+emoji = "🐐"
+kind = "fictional"
+source = "Alpine folklore"
+
+[[guest]]
+day = 6
+name = "Snoopy"
+full_name = "Snoopy"
+title = "the Doghouse Decorator"
+emoji = "🐶"
+kind = "fictional"
+source = "Peanuts"
+
+[[guest]]
+day = 7
+name = "Kevin"
+full_name = "Kevin McCallister"
+title = "the Home Alone Mastermind"
+emoji = "🏠"
+kind = "fictional"
+source = "Home Alone"
+
+[[guest]]
+day = 8
+name = "Elsa"
+full_name = "Elsa"
+title = "the Snow Queen of Arendelle"
+emoji = "❄️"
+kind = "fictional"
+source = "Frozen"
+
+[[guest]]
+day = 9
+name = "Gingy"
+full_name = "Gingy"
+title = "the Gingerbread Man"
+emoji = "🍪"
+kind = "fictional"
+source = "Shrek"
+
+[[guest]]
+day = 10
+name = "Jack"
+full_name = "Jack Skellington"
+title = "the Pumpkin King"
+emoji = "🎃"
+kind = "fictional"
+source = "The Nightmare Before Christmas"
+
+[[guest]]
+day = 11
+name = "Mumble"
+full_name = "Mumble"
+title = "the Tap-Dancing Penguin"
+emoji = "🐧"
+kind = "fictional"
+source = "Happy Feet"
+
+[[guest]]
+day = 12
+name = "Snowmiser"
+full_name = "The Snow Miser"
+title = "Mister Cold"
+emoji = "🥶"
+kind = "fictional"
+source = "The Year Without a Santa Claus"
+
+[[guest]]
+day = 13
+name = "Tomte"
+full_name = "The Tomte"
+title = "the Farm Gnome"
+emoji = "🏡"
+kind = "fictional"
+source = "Scandinavian folklore"
+
+[[guest]]
+day = 14
+name = "Rudolph"
+full_name = "Rudolph"
+title = "the Red-Nosed Reindeer"
+emoji = "🦌"
+kind = "fictional"
+source = "Rudolph the Red-Nosed Reindeer"
+
+[[guest]]
+day = 15
+name = "Frozone"
+full_name = "Frozone"
+title = "the Coolest Hero"
+emoji = "🧊"
+kind = "fictional"
+source = "The Incredibles"
+
+[[guest]]
+day = 16
+name = "Yuki"
+full_name = "Yuki-onna"
+title = "the Snow Woman"
+emoji = "🌨️"
+kind = "fictional"
+source = "Japanese folklore"
+
+[[guest]]
+day = 17
+name = "Cindy"
+full_name = "Cindy Lou Who"
+title = "the Smallest Who"
+emoji = "🎀"
+kind = "fictional"
+source = "How the Grinch Stole Christmas!"
+
+[[guest]]
+day = 18
+name = "Nutcracker"
+full_name = "The Nutcracker"
+title = "the Toy Soldier Prince"
+emoji = "💂"
+kind = "fictional"
+source = "The Nutcracker"
+
+[[guest]]
+day = 19
+name = "Bumble"
+full_name = "The Bumble"
+title = "the Abominable Snow Monster"
+emoji = "🏔️"
+kind = "fictional"
+source = "Rudolph the Red-Nosed Reindeer"
+
+[[guest]]
+day = 20
+name = "Gryla"
+full_name = "Gryla"
+title = "the Yule Lads' Mother"
+emoji = "👹"
+kind = "fictional"
+source = "Icelandic folklore"
+
+[[guest]]
+day = 21
+name = "Frost"
+full_name = "Jack Frost"
+title = "the Winter Prankster"
+emoji = "🌬️"
+kind = "fictional"
+source = "Winter folklore"
+
+[[guest]]
+day = 22
+name = "Grinch"
+full_name = "The Grinch"
+title = "the Holiday Grump"
+emoji = "🎄"
+kind = "fictional"
+source = "How the Grinch Stole Christmas!"
+
+[[guest]]
+day = 23
+name = "Scrooge"
+full_name = "Ebenezer Scrooge"
+title = "the Unredeemable"
+emoji = "💰"
+kind = "fictional"
+source = "Spirited"
+file = "scrooge_spirited.txt"
+
+[[guest]]
+day = 24
+name = "Marley"
+full_name = "Jacob Marley's Ghost"
+title = "the Chain-Rattling Ghost"
+emoji = "👻"
+kind = "fictional"
+source = "A Christmas Carol"
+
+[[guest]]
+day = 25
+name = "Santa"
+full_name = "Santa Claus"
+title = "the Gift Giver"
+emoji = "🎅"
+kind = "fictional"
+source = "Christmas folklore"
+
+[[guest]]
+day = 26
+name = "Scrooge"
+full_name = "Ebenezer Scrooge"
+title = "the Reformed"
+emoji = "💝"
+kind = "fictional"
+source = "A Christmas Carol"
+file = "scrooge_reformed.txt"
+
+[[guest]]
+day = 27
+name = "Freeze"
+full_name = "Mr. Freeze"
+title = "the Cold-Hearted Scientist"
+emoji = "🧪"
+kind = "fictional"
+source = "Batman"
+
+[[guest]]
+day = 28
+name = "Befana"
+full_name = "La Befana"
+title = "the Gift-Giving Witch"
+emoji = "🧹"
+kind = "fictional"
+source = "Italian folklore"
+
+[[guest]]
+day = 29
+name = "Snowqueen"
+full_name = "The Snow Queen"
+title = "the Ice Sovereign"
+emoji = "👑"
+kind = "fictional"
+source = "Hans Christian Andersen's The Snow Queen"
+
+[[guest]]
+day = 30
+name = "Moroz"
+full_name = "Ded Moroz"
+title = "Grandfather Frost"
+emoji = "🎄"
+kind = "fictional"
+source = "Russian folklore"
+
+[[guest]]
+day = 31
+name = "Janus"
+full_name = "Janus"
+title = "the Doorkeeper of New Beginnings"
+emoji = "🚪"
+kind = "fictional"
+source = "Roman mythology"

@@ -11,6 +11,8 @@ import random
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from difflib import get_close_matches
 from pathlib import Path
@@ -19,6 +21,8 @@ from trivia_grading import normalize
 import trivia_topics
 
 DIFFICULTIES = ("easy", "medium", "hard")
+WINTER_CATEGORY = "Winter & Holidays"
+DORMANT = 2  # `active` value for parked questions: hidden from every normal query (those ask for active = 1)
 RECYCLE_GUARD = 20  # recycled questions must not be among the last 20 asked
 REQUIRED_COLUMNS = ("question", "answer", "category")
 
@@ -145,6 +149,11 @@ class ImportReport:
 class TriviaBank:
     def __init__(self, db_path: Path | str, no_repeat_window: int = 500):
         self.db_path = str(db_path)
+        # Channels that get only winter questions (the December dry run). Everywhere else, winter
+        # questions are parked (active = DORMANT) so they never show up.
+        self.winter_channels: frozenset[int] = frozenset()
+        # Returns True while every channel should be winter-only (December, when switched on).
+        self.winter_everywhere = lambda: False
         # A question can't come back until this many other questions have been asked (any channel).
         self.no_repeat_window = no_repeat_window
         self._lock = threading.Lock()
@@ -267,7 +276,26 @@ class TriviaBank:
 
     def restore_question(self, question_id: int) -> bool:
         with self._lock, self._connect() as conn:
-            return conn.execute("UPDATE questions SET active = 1 WHERE id = ?", (question_id,)).rowcount > 0
+            return conn.execute(
+                "UPDATE questions SET active = CASE WHEN category = ? THEN ? ELSE 1 END WHERE id = ?",
+                (WINTER_CATEGORY, DORMANT, question_id),
+            ).rowcount > 0
+
+    # ---------------------------------------------------------------- winter (December dry run)
+    def is_winter_channel(self, channel_id: int | None) -> bool:
+        """Winter-only trivia here: a test channel, or any channel while December is live."""
+        return channel_id in self.winter_channels or self.winter_everywhere()
+
+    def park_winter(self) -> int:
+        """Hide every winter question from normal play (only winter channels can draw them)."""
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                "UPDATE questions SET active = ? WHERE category = ? AND active = 1", (DORMANT, WINTER_CATEGORY)
+            ).rowcount
+
+    def winter_count(self) -> int:
+        with self._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM questions WHERE active = ?", (DORMANT,)).fetchone()[0]
 
     def _recent_subcategory(self, word: str) -> str | None:
         prefix = trivia_topics.RECENT_SUBCATEGORY_PREFIX
@@ -289,10 +317,11 @@ class TriviaBank:
         with self._connect() as conn:
             return conn.execute(f"SELECT COUNT(*) FROM questions q WHERE q.active = 1 AND {clause}", params).fetchone()[0]
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10)
-        conn.row_factory = sqlite3.Row
-        return conn
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.db_path, timeout=10)) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            yield conn
 
     # ------------------------------------------------------------------ bank
     def question_count(self) -> int:
@@ -387,6 +416,8 @@ class TriviaBank:
         Random picks (no subject) also avoid the previous question's category and topics, so the
         channel doesn't get two restaurant questions in a row.
         """
+        if self.is_winter_channel(channel_id):
+            return self._pick_winter(channel_id, difficulty)
         where, params = ["q.active = 1"], []
         if category:
             where.append("q.category = ?")
@@ -404,6 +435,19 @@ class TriviaBank:
                 q = self._pick(where + [avoid[0]], params + avoid[1])
                 if q is not None:
                     return q
+        return self._pick(where, params)
+
+    def _pick_winter(self, channel_id: int, difficulty: str | None) -> Question | None:
+        """A winter question, whatever was asked for. Avoids the previous question's subtopic."""
+        where, params = ["q.active = ?"], [DORMANT]
+        if difficulty in DIFFICULTIES:
+            where.append("q.difficulty = ?")
+            params.append(difficulty)
+        last = self.last_round(channel_id)
+        if last is not None and last[0].question.subcategory:
+            q = self._pick(where + ["q.subcategory != ?"], params + [last[0].question.subcategory])
+            if q is not None:
+                return q
         return self._pick(where, params)
 
     def _variety_clause(self, channel_id: int) -> tuple[str, list] | None:

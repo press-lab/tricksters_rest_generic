@@ -21,3 +21,6 @@ bot_out*.txt
 bot_pid.txt
 trivia.sqlite3
 events.sqlite3
+
+*.log
+events.sqlite3.bak*

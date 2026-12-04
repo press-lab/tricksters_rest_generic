@@ -15,7 +15,7 @@ import re
 from datetime import datetime
 
 from event_formats import (
-    Event, Format, Outcome, Panel, ReactionIn, clean_line, clue_list, due_count, speech_prompt,
+    Event, Format, Outcome, Panel, ReactionIn, clean_line, clue_list, due_count, season_note, speech_prompt,
 )
 
 KEY = "🔑"
@@ -88,7 +88,7 @@ class HiddenKey(Format):
         return speech_prompt(host, profile, (
             f"In a Discord channel game, {host} secretly hid a key overnight on one of yesterday's messages. "
             f"{host} is announcing it this morning and daring people to find it. "
-            "Don't hint at which message or who wrote it."
+            "Don't hint at which message or who wrote it. " + season_note(script).strip()
         ))
 
     def apply_ai(self, script: dict, data: dict) -> dict:
@@ -107,7 +107,10 @@ class HiddenKey(Format):
     # --- the key's message disappearing ---------------------------------
 
     def watched_message(self, ev: Event) -> int | None:
-        return None if ev.state.get("key_deleted") else self.current(ev)["key"]
+        return self.current(ev)["key"] if self.keep_panel_visible(ev) else None
+
+    def keep_panel_visible(self, ev: Event) -> bool:
+        return not (ev.state.get("found_by") or ev.state.get("key_deleted"))
 
     def on_message_missing(self, ev: Event) -> Outcome:
         """The key's message was deleted: move the key to another of yesterday's messages."""
@@ -179,6 +182,11 @@ class HiddenKey(Format):
         return Outcome(changed=True, bump=True)
 
     def character_context(self, ev: Event, character: str) -> str:
+        if ev.state.get("found_by"):
+            return (f"TODAY IN THIS CHANNEL: the hidden key hunt is complete. {ev.state['found_by']} found it. "
+                    "Do not invite more guesses or announce more clues.")
+        if ev.state.get("key_deleted"):
+            return "TODAY IN THIS CHANNEL: the hidden key hunt was called off. Do not invite guesses or announce clues."
         if character == ev.host:
             return ("TODAY IN THIS CHANNEL: you hid a key on one of yesterday's messages and people are hunting "
                     "for it by reacting 🔑. Tease them, but never say which message or who wrote it.")

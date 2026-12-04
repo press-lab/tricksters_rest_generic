@@ -15,6 +15,7 @@ from errors import get_user_error_message
 import event_engine
 from event_store import EventStore
 from llm import ask_llm, ask_llm_raw, BudgetExhausted
+import trivia_card
 import trivia_host
 
 # Per-channel timestamp of last bot response.
@@ -195,9 +196,7 @@ def _make_personality_cmd(p: Personality):
                 author=interaction.user,
             ),
         )
-        response = trivia_host.as_text(response)
-        for chunk in split_discord_message(prepare_for_discord(response, p)):
-            await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
+        await send_trivia_reply(trivia_host.as_text(response), p, interaction=interaction)
         record_bot_response(interaction.channel_id)
 
     handler.__name__ = p.name.lower()
@@ -235,11 +234,7 @@ def _build_trivia_group() -> app_commands.Group:
             return
         logger.info("/trivia %s from %s: %s", tool, interaction.user, args or {})
         reply = await trivia_host.run_slash(interaction.channel_id, interaction.user, tool, args)
-        host = trivia_host.host_personality()
-        chunks = split_discord_message(prepare_for_discord(reply, host))
-        await interaction.response.send_message(chunks[0], allowed_mentions=USER_ALLOWED_MENTIONS)
-        for chunk in chunks[1:]:
-            await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
+        await send_trivia_reply(reply, trivia_host.host_personality(), interaction=interaction)
         record_bot_response(interaction.channel_id)
 
     @group.command(name="question", description="Start a new trivia question.")
@@ -410,8 +405,7 @@ async def ask(interaction: discord.Interaction, prompt: str) -> None:
         ),
     )
 
-    for chunk in split_discord_message(prepare_for_discord(response, personality)):
-        await interaction.followup.send(chunk, allowed_mentions=USER_ALLOWED_MENTIONS)
+    await send_trivia_reply(response, personality, interaction=interaction)
     record_bot_response(interaction.channel_id)
 
 
@@ -495,7 +489,15 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
 
 @bot.event
 async def on_interaction(interaction: discord.Interaction) -> None:
-    if bot.events is None or interaction.type != discord.InteractionType.component:
+    if interaction.type != discord.InteractionType.component:
+        return
+    try:
+        if await trivia_card.handle_press(interaction):
+            return
+    except Exception:
+        logger.exception("Trivia failed to handle a button press")
+        return
+    if bot.events is None:
         return
     try:
         await bot.events.handle_interaction(interaction)
@@ -529,9 +531,7 @@ async def on_message(message: discord.Message) -> None:
             await react_wrong(message, trivia_host.REACTIONS[reply])
             return
         if reply:
-            host = trivia_host.host_personality()
-            for chunk in split_discord_message(prepare_for_discord(reply, host)):
-                await message.channel.send(chunk, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
+            await send_trivia_reply(reply, trivia_host.host_personality(), channel=message.channel, reference=message)
             record_bot_response(message.channel.id)
             return
 
@@ -685,9 +685,43 @@ async def on_message(message: discord.Message) -> None:
         await react_wrong(message, trivia_host.REACTIONS[response])
         return
 
-    for chunk in split_discord_message(prepare_for_discord(response, personality)):
-        await message.channel.send(chunk, reference=message, allowed_mentions=USER_ALLOWED_MENTIONS)
+    await send_trivia_reply(response, personality, channel=message.channel, reference=message)
     record_bot_response(message.channel.id)
+
+
+async def send_trivia_reply(
+    reply: str,
+    personality: Personality | None,
+    *,
+    channel=None,
+    reference: discord.Message | None = None,
+    interaction: discord.Interaction | None = None,
+) -> None:
+    """Send a reply as text chunks. A posted trivia question goes last as an embed with Hint/Next buttons;
+    if Discord refuses the embed (no Embed Links), the whole reply goes out as plain text instead."""
+    text, embed, view = trivia_card.split_reply(reply)
+    chunks = split_discord_message(prepare_for_discord(text, personality)) if text.strip() else []
+
+    async def send(content: str | None, **extra) -> None:
+        if interaction is None:
+            await channel.send(content, reference=reference, allowed_mentions=USER_ALLOWED_MENTIONS, **extra)
+        elif not interaction.response.is_done():
+            await interaction.response.send_message(content, allowed_mentions=USER_ALLOWED_MENTIONS, **extra)
+        else:
+            await interaction.followup.send(content, allowed_mentions=USER_ALLOWED_MENTIONS, **extra)
+
+    if embed is not None:
+        try:
+            for chunk in chunks:
+                await send(chunk)
+            await send(None, embed=embed, view=view)
+            return
+        except discord.Forbidden:
+            logger.warning("Embeds refused (give the bot Embed Links); posting the question as text")
+            chunks = [reply.card.text]  # the other text already went out above
+    for i, chunk in enumerate(chunks):
+        # A win message carries a Next button (on its last chunk).
+        await send(chunk, **({"view": view} if view is not None and embed is None and i == len(chunks) - 1 else {}))
 
 
 async def react_wrong(message: discord.Message, emoji: str = "❌") -> None:

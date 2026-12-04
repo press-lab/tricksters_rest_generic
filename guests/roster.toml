@@ -364,14 +364,6 @@ kind = "fictional"
 source = "Sleeping Beauty"
 
 [[guest]]
-name = "Hades"
-full_name = "Hades"
-title = "Lord of the Underworld"
-emoji = "💀"
-kind = "fictional"
-source = "Disney's Hercules"
-
-[[guest]]
 name = "Mickey"
 full_name = "Mickey Mouse"
 title = "the Mouse"

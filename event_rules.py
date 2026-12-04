@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from event_formats import Event, Format, Incoming, Outcome, Panel, clean_line, trim_profile
+from event_formats import Event, Format, Incoming, Outcome, Panel, clean_line, season_note, trim_profile
 
 _NOISE = re.compile(r"<(?:@[!&]?|#)\d+>|<a?:\w+:\d+>|https?://\S+")
 _EMOJI = re.compile(r"<a?:\w+:\d+>|[\U0001F000-\U0001FAFF☀-➿⬀-⯿]")
@@ -73,6 +73,9 @@ class RuleOfTheDay(Format):
     name = "rule_of_the_day"
     label = "Rule of the day"
 
+    def keep_panel_visible(self, ev: Event) -> bool:
+        return False
+
     def engagement(self, ev: Event) -> int:
         return len(ev.state.get("players", {}))
 
@@ -91,7 +94,7 @@ class RuleOfTheDay(Format):
         rule = RULES_BY_ID[script["rule"]]
         return (
             f"{host} is announcing today's rule in a Discord channel. Everyone must follow it all day.\n"
-            f"The rule: {rule.text}\n\n"
+            f"The rule: {rule.text}\n{season_note(script)}\n"
             f"Character profile (for voice only):\n{trim_profile(profile)}\n\n"
             f"Write {host}'s announcement: one or two short sentences, fully in {host}'s voice, "
             "that make the rule clear and fun. The announcement must obey the rule itself. "

@@ -108,6 +108,15 @@ class SchedulingTests(unittest.TestCase):
         self.assertTrue(in_window(datetime(2026, 10, 24, 9, 0), cfg))
         self.assertTrue(in_window(datetime(2026, 10, 24, 23, 59), cfg))
 
+    def test_only_starts_on_its_own_near_opening(self):
+        from event_engine import in_start_window
+
+        cfg = SimpleNamespace(open_time=time(0, 0), close_time=None, start_grace_minutes=1)
+        self.assertTrue(in_start_window(datetime(2026, 10, 29, 0, 0, 5), cfg))
+        self.assertTrue(in_start_window(datetime(2026, 10, 29, 0, 0, 55), cfg), "the 20-second check catches midnight")
+        self.assertFalse(in_start_window(datetime(2026, 10, 29, 0, 1, 30), cfg), "a bot started after midnight waits")
+        self.assertFalse(in_start_window(datetime(2026, 10, 29, 16, 7), cfg), "mid-day start-up waits for midnight")
+
     def test_midnight_schedule_is_always_open(self):
         cfg = SimpleNamespace(open_time=time(0, 0), close_time=None)
         self.assertTrue(in_window(datetime(2026, 10, 24, 0, 0), cfg))
@@ -287,8 +296,21 @@ class EngineTests(EngineBase):
 
         self.clock += 61
         await self.engine.tick(CHANNEL)
-        self.assertIn(first_panel, self.channel.deleted)
-        self.assertNotEqual(ev.sticky_message_id, first_panel, "panel moved back to the bottom")
+        self.assertEqual(ev.format_name, "rule_of_the_day")
+        self.assertNotIn(first_panel, self.channel.deleted)
+        self.assertEqual(ev.sticky_message_id, first_panel, "rules stay on the original announcement")
+        self.assertEqual(len(self.channel.sent), 1, "rules are only posted at the start")
+
+        self.engine = self.make_engine()
+        for i in range(3):
+            await self.say(10 + i, "hello there")
+        self.clock += 61
+        await self.engine.tick(CHANNEL)
+        self.assertEqual(len(self.channel.sent), 1, "restart must not repost rules")
+        resumed = self.engine.active(CHANNEL)
+        resumed.sticky_message_id = None
+        await self.engine.tick(CHANNEL)
+        self.assertEqual(len(self.channel.sent), 1, "missing rules panel must not be recreated")
 
         self.now = datetime(2026, 10, 25, 0, 1, tzinfo=PACIFIC)
         await self.engine.tick(CHANNEL)
@@ -324,7 +346,7 @@ class EngineTests(EngineBase):
         self.assertEqual(len(self.store.recent(CHANNEL, 10)), 1, "no second event the same day")
 
     async def test_bot_messages_bump_panel_but_are_not_judged(self):
-        self.now = self.now.replace(hour=10)
+        self.now = self.now.replace(hour=9, minute=0, second=20)
         await self.engine.tick(CHANNEL)
         message = await self.say(99, "Hello", bot=True)
         self.assertEqual(message.reactions, [])
@@ -341,7 +363,7 @@ class EngineTests(EngineBase):
         self.assertIn(RULES_BY_ID[ev.script["rule"]].text, panel)
 
     async def test_start_now_replaces_event(self):
-        self.now = self.now.replace(hour=10)
+        self.now = self.now.replace(hour=9, minute=0, second=20)
         await self.engine.tick(CHANNEL)
         old = self.engine.active(CHANNEL)
         new = await self.engine.start_now(CHANNEL)
@@ -511,18 +533,28 @@ class EngineAITests(EngineBase):
         await asyncio.sleep(0)
         self.assertEqual(len(voice.improvised), 1)
 
-    async def test_new_clue_moves_panel_down_without_chat(self):
+    async def test_visitor_clues_edit_original_panel_without_reposting(self):
         self.engine = self.make_engine()
         self.now = self.now.replace(hour=9, minute=30)
         ev = await self.engine.start_now(CHANNEL, "visitor")
         first_panel = ev.sticky_message_id
         await self.say(5, "hi all")
         chat_before = [s for s in self.channel.sent if isinstance(s, str)]
+        sent_before = len(self.channel.sent)
+        self.clock += 61
         self.now = self.now.replace(hour=12, minute=31)
         await self.engine.tick(CHANNEL)
         self.assertEqual(ev.state["clues_shown"], 1)
-        self.assertNotEqual(ev.sticky_message_id, first_panel, "panel jumped to the bottom")
-        self.assertIn(first_panel, self.channel.deleted)
+        self.assertEqual(ev.sticky_message_id, first_panel)
+        self.assertNotIn(first_panel, self.channel.deleted)
+        self.assertIn(first_panel, self.channel.edits)
+        self.assertEqual(len(self.channel.sent), sent_before)
+        self.engine = self.make_engine()
+        for i in range(6):
+            await self.say(100 + i, "ordinary conversation")
+        self.clock += 601
+        await self.engine.tick(CHANNEL)
+        self.assertEqual(len(self.channel.sent), sent_before, "restart and traffic never repost instructions")
         self.assertEqual([s for s in self.channel.sent if isinstance(s, str)], chat_before, "no chat message")
 
 

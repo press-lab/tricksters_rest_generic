@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import discord
 from discord import app_commands
 
+import december_mode
 import event_cast
 import event_creature as creature
 from config import BASE_DIR, load_bot_config
@@ -79,6 +80,17 @@ class EventsConfig:
     creature: bool = True
     admin_user_ids: frozenset[int] = frozenset()
     disabled_formats: frozenset[str] = frozenset()
+    start_grace_minutes: float = 1
+    # December dry run: events only start here by hand (/event december); no schedule, no creature.
+    test_channel_ids: tuple[int, ...] = ()
+
+    @property
+    def event_channel_ids(self) -> tuple[int, ...]:
+        """Scheduled event channels plus the December test channels."""
+        return self.channel_ids + tuple(c for c in self.test_channel_ids if c not in self.channel_ids)
+
+    def is_test_only(self, channel_id: int | None) -> bool:
+        return channel_id in self.test_channel_ids and channel_id not in self.channel_ids
 
 
 def _parse_time(value) -> time | None:
@@ -101,6 +113,8 @@ def load_events_config(raw: dict) -> EventsConfig:
         creature=bool(raw.get("creature", True)),
         admin_user_ids=frozenset(int(u) for u in raw.get("admin_user_ids", [])),
         disabled_formats=frozenset(str(f) for f in raw.get("disabled_formats", [])),
+        start_grace_minutes=float(raw.get("start_grace_minutes", 1)),
+        test_channel_ids=tuple(sorted(december_mode.TEST_CHANNEL_IDS)),
     )
 
 
@@ -110,6 +124,15 @@ CONFIG = load_events_config(load_bot_config().get("events", {}))
 def in_window(now: datetime, cfg: EventsConfig) -> bool:
     t = now.time()
     return t >= cfg.open_time and (cfg.close_time is None or t < cfg.close_time)
+
+
+def in_start_window(now: datetime, cfg: EventsConfig) -> bool:
+    """Whether a day's event may still start on its own: only shortly after opening time.
+    A bot that comes online later in the day waits for the next opening instead."""
+    if not in_window(now, cfg):
+        return False
+    opened = now.replace(hour=cfg.open_time.hour, minute=cfg.open_time.minute, second=0, microsecond=0)
+    return (now - opened).total_seconds() <= cfg.start_grace_minutes * 60
 
 
 def format_weight(fmt: Format, recent: list[Event]) -> float:
@@ -218,7 +241,7 @@ class EventEngine:
         return self._active[channel_id]
 
     def creature_state(self, channel_id: int) -> dict | None:
-        if not self.cfg.creature:
+        if not self.cfg.creature or self.cfg.is_test_only(channel_id):
             return None
         if channel_id not in self._creatures:
             state = self.store.creature(channel_id)
@@ -244,7 +267,7 @@ class EventEngine:
         return None
 
     def guest_in(self, channel_id: int | None) -> dict | None:
-        if channel_id not in self.cfg.channel_ids:
+        if channel_id not in self.cfg.event_channel_ids:
             return None
         ev = self.active(channel_id)
         return guest_of(ev) if ev is not None else None
@@ -258,6 +281,9 @@ class EventEngine:
         closes = _clock_label(self.cfg.close_time) if self.cfg.close_time else "midnight"
         lines = [f"🕒 Now {_clock_label(now.time())} {zone}. Events run {opens} to {closes} {zone} "
                  f"({'open now' if in_window(now, self.cfg) else 'closed now'})."]
+        if self.cfg.is_test_only(channel_id):
+            lines.append("🎄 **December test channel.** Nothing starts here on its own: use `/event december` "
+                         "to call any of the 31 December visitors. Winter-only trivia is on here too.")
         off = [f.label for f in FORMATS.values() if f.name in self.cfg.disabled_formats]
         if off:
             lines.append(f"🚫 Turned off (not in the daily rotation): {', '.join(off)}.")
@@ -283,14 +309,19 @@ class EventEngine:
                 lines.append(f"📌 Panel: {where} ({mode}{bump}).")
             else:
                 lines.append("📌 Panel: **not posted** (retried every 20s; check the bot's permissions and log).")
+        elif self.cfg.is_test_only(channel_id):
+            lines.append("⏹️ **No event running.** Start one with `/event december`.")
         else:
             today = self.store.for_day(channel_id, day)
             if today is not None:
                 lines.append(f"⏹️ **No event running.** Today's ({FORMATS[today.format_name].label if today.format_name in FORMATS else today.format_name} "
                              f"with {today.host}) already ended, so the next one starts tomorrow at {opens}. "
                              "Use `/event start` to run another now.")
-            elif in_window(now, self.cfg):
+            elif in_start_window(now, self.cfg):
                 lines.append(f"⏳ **No event running.** One should start within {TICK_SECONDS}s.")
+            elif in_window(now, self.cfg):
+                lines.append(f"💤 **No event today yet.** The bot came online too late to start one on its own, "
+                             f"so the next one starts tomorrow at {opens} {zone}. Use `/event start` to run one now.")
             else:
                 lines.append(f"💤 **No event running.** The next one starts at {opens} {zone}.")
 
@@ -326,6 +357,8 @@ class EventEngine:
 
     def guests_text(self, channel_id: int) -> str:
         """Where this channel is in the guest rotation, who's coming up, and its past guests."""
+        if self.cfg.is_test_only(channel_id):
+            return self.december_text()
         order = event_cast.rotation(self._roster())
         lines = []
         if order:
@@ -350,6 +383,16 @@ class EventEngine:
                 rows.append(f"{ev.day} · {emoji}**{guest['name']}**{who} · {kind} · {label}")
             lines.append("🗂️ **Past guests here** (newest first):\n" + "\n".join(rows))
         text = "\n\n".join(lines)
+        return text if len(text) <= 2000 else text[:1999] + "…"
+
+    def december_text(self) -> str:
+        """The December schedule: which visitor is on which day (what /event december can call)."""
+        entries = event_cast.load_december()
+        missing = [e["name"] for e in entries if not event_cast.roster_file(e, self._roster_dir).exists()]
+        rows = [f"**{e['day']}** {e.get('emoji', '')} {e['name']} ({e.get('title', '')})" for e in entries]
+        text = "🎄 **December visitors** (day · who):\n" + "\n".join(rows)
+        if missing:
+            text += f"\n\nMissing personality files: {', '.join(missing)}."
         return text if len(text) <= 2000 else text[:1999] + "…"
 
     def debug_text(self, channel_id: int) -> str:
@@ -377,7 +420,7 @@ class EventEngine:
 
     def character_context(self, channel_id: int | None, character: str) -> str | None:
         """Event facts for a character speaking in this channel, added to its prompt."""
-        if channel_id not in self.cfg.channel_ids:
+        if channel_id not in self.cfg.event_channel_ids:
             return None
         ev = self.active(channel_id)
         if ev is None:
@@ -389,13 +432,23 @@ class EventEngine:
     async def run(self) -> None:
         await self.client.wait_until_ready()
         logger.info("Daily events running in channels %s", list(self.cfg.channel_ids))
-        for channel_id in self.cfg.channel_ids:
-            try:
-                await self.restore_nickname(channel_id)
-            except Exception:
-                logger.exception("Couldn't check the bot's nickname in %s", channel_id)
+        if self.cfg.test_channel_ids:
+            logger.info("December test channels (events start by hand only): %s", list(self.cfg.test_channel_ids))
+        for channel_id in self.cfg.event_channel_ids:
+            if not self.cfg.is_test_only(channel_id):
+                try:
+                    await self.restore_nickname(channel_id)
+                except Exception:
+                    logger.exception("Couldn't check the bot's nickname in %s", channel_id)
+            ev = self.active(channel_id)
+            if ev is not None:
+                logger.info("Resuming event #%s in %s: %s hosted by %s (day %s); its saved progress carries on",
+                            ev.id, channel_id, FORMATS[ev.format_name].label, ev.host, ev.day)
+            else:
+                logger.info("No event running in %s; the next one starts at %s %s",
+                            channel_id, _clock_label(self.cfg.open_time), self._now().tzname())
         while True:
-            for channel_id in self.cfg.channel_ids:
+            for channel_id in self.cfg.event_channel_ids:
                 try:
                     await self.tick(channel_id)
                 except Exception:
@@ -410,7 +463,8 @@ class EventEngine:
             if ev and (ev.day != day or not in_window(now, self.cfg)):
                 await self._end(ev, settle=True)
                 ev = None
-            if ev is None and in_window(now, self.cfg) and self.store.for_day(channel_id, day) is None:
+            if (ev is None and not self.cfg.is_test_only(channel_id) and in_start_window(now, self.cfg)
+                    and self.store.for_day(channel_id, day) is None):
                 ev = await self._start(channel_id, day)
             if ev:
                 outcome = FORMATS[ev.format_name].on_tick(ev, now)
@@ -434,12 +488,12 @@ class EventEngine:
                 logger.info("Restored the bot's nickname to %r (was %r)", ev.state["_nick_before"], old)
                 return
 
-    async def start_now(self, channel_id: int, format_name: str | None = None) -> Event | None:
+    async def start_now(self, channel_id: int, format_name: str | None = None, guest: dict | None = None) -> Event | None:
         async with self._lock(channel_id):
             ev = self.active(channel_id)
             if ev:
                 await self._end(ev, settle=False)
-            return await self._start(channel_id, self._now().date().isoformat(), format_name)
+            return await self._start(channel_id, self._now().date().isoformat(), format_name, guest)
 
     async def end_now(self, channel_id: int) -> bool:
         async with self._lock(channel_id):
@@ -453,7 +507,7 @@ class EventEngine:
 
     async def handle_message(self, message: discord.Message) -> None:
         channel_id = message.channel.id
-        if channel_id not in self.cfg.channel_ids:
+        if channel_id not in self.cfg.event_channel_ids:
             return
         ev = self.active(channel_id)
         if ev is None or message.id == ev.sticky_message_id:
@@ -478,7 +532,7 @@ class EventEngine:
             await self._act(ev, message.channel, pet_outcome, message)
 
     async def handle_reaction(self, channel_id: int, message_id: int, user_id: int, user_name: str, emoji: str) -> None:
-        if channel_id not in self.cfg.channel_ids:
+        if channel_id not in self.cfg.event_channel_ids:
             return
         ev = self.active(channel_id)
         if ev is None:
@@ -494,7 +548,7 @@ class EventEngine:
         if not custom_id.startswith(BUTTON_PREFIX):
             return False
         channel_id = interaction.channel_id
-        ev = self.active(channel_id) if channel_id in self.cfg.channel_ids else None
+        ev = self.active(channel_id) if channel_id in self.cfg.event_channel_ids else None
         if ev is None:
             await interaction.response.send_message("This event is over.", ephemeral=True)
             return True
@@ -512,10 +566,7 @@ class EventEngine:
             return True
         self.store.save(ev)
         sticky = self._sticky.setdefault(channel_id, _Sticky())
-        if outcome.bump and sticky.since > 0:
-            await interaction.response.defer()
-            await self._repost(ev, interaction.channel)
-        elif interaction.message is not None and interaction.message.id == ev.sticky_message_id:
+        if interaction.message is not None and interaction.message.id == ev.sticky_message_id:
             body, shown = self._panel(ev)
             await interaction.response.edit_message(**body, view=self._view(ev))
             sticky.shown = shown
@@ -573,7 +624,19 @@ class EventEngine:
             await channel.send(f"**{guest['name']}:** {text}", reference=reference, allowed_mentions=NO_MENTIONS)
 
     def _recent_hosts(self, channel_id: int) -> list[str]:
-        return [e.host for e in self.store.recent(channel_id, ROTATION_LOOKBACK)]
+        # December visitors don't count, so the regular rotation picks up in January where it stopped
+        # (Grinch and Scrooge are in both lists and would otherwise move everyone's place).
+        return [e.host for e in self.store.recent(channel_id, ROTATION_LOOKBACK)
+                if (e.script.get("character") or {}).get("season") != "december"]
+
+    def _december_guest(self, channel_id: int, now: datetime) -> dict | None:
+        """In December (live switch on), the scheduled channel's host is that day's December visitor."""
+        if self.cfg.is_test_only(channel_id) or not december_mode.in_december(now):
+            return None
+        guest = event_cast.december_guest(str(now.day), directory=self._roster_dir)
+        if guest is None:
+            logger.warning("No December visitor could be loaded for day %s; using the regular rotation", now.day)
+        return guest
 
     def _cast(self, channel_id: int) -> dict:
         guest = event_cast.next_guest(self._roster(), self._recent_hosts(channel_id), self._roster_dir)
@@ -618,7 +681,8 @@ class EventEngine:
                 logger.warning("AI script for %s by %s unusable (attempt %d): %s", fmt.name, host, attempt, exc)
         return {**script, "source": "backup"}
 
-    async def _start(self, channel_id: int, day: str, format_name: str | None = None) -> Event | None:
+    async def _start(self, channel_id: int, day: str, format_name: str | None = None,
+                     chosen_guest: dict | None = None) -> Event | None:
         channel = await self._channel(channel_id)
         if channel is None:
             return None
@@ -636,10 +700,13 @@ class EventEngine:
                 logger.warning("Every event format is turned off or unavailable in %s", channel_id)
                 return None
             fmt = pick_format(recent, self._rng, on)
-        guest = self._cast(channel_id)
+        guest = chosen_guest or self._december_guest(channel_id, now) or self._cast(channel_id)
         host = guest["name"]
         recent_scripts = [e.script for e in recent if e.format_name == fmt.name]
-        script = fmt.make_script(host, self._rng, recent_scripts, prep)
+        season = guest.get("season")  # "december" for a December visitor: winter-themed event content
+        script = fmt.make_script(host, self._rng, recent_scripts, {**prep, "season": season})
+        if season:
+            script = {**script, "season": season}
         script = {**await self._write_script(fmt, guest, script, recent_scripts), "character": guest}
         ev = self.store.create(channel_id, day, fmt.name, host, script, fmt.initial_state(script, now.timestamp()))
         self._active[channel_id] = ev
@@ -656,7 +723,7 @@ class EventEngine:
                 await self._say(channel, guest, opening)
             except discord.HTTPException:
                 logger.exception("Couldn't post opening line in %s", channel_id)
-        await self._repost(ev, channel)
+        await self._repost(ev, channel, initial=True)
         return ev
 
     async def _check_watched(self, ev: Event, channel, force: bool = False) -> None:
@@ -710,14 +777,11 @@ class EventEngine:
             return
         sticky = self._sticky.setdefault(ev.channel_id, _Sticky())
         now = self._clock()
-        buried = (
-            sticky.since >= self.cfg.sticky_min_messages
-            and now - sticky.last_post >= self.cfg.sticky_cooldown_seconds
-        )
-        if ev.sticky_message_id is None or buried or (sticky.bump and sticky.since > 0):
-            await self._repost(ev, channel)
-            return
+        # Instructions are posted once at event start. Progress and clues edit
+        # that message; conversation, urgent updates and restarts never repost it.
         sticky.bump = False
+        if ev.sticky_message_id is None:
+            return
         if not sticky.dirty or now - sticky.last_edit < EDIT_INTERVAL_SECONDS:
             return
         sticky.dirty = False
@@ -733,7 +797,9 @@ class EventEngine:
         except discord.HTTPException as exc:
             logger.warning("Couldn't update event panel in %s: %s", ev.channel_id, exc)
 
-    async def _repost(self, ev: Event, channel) -> None:
+    async def _repost(self, ev: Event, channel, *, initial: bool = False) -> None:
+        if not initial:
+            return
         sticky = self._sticky.setdefault(ev.channel_id, _Sticky())
         if ev.sticky_message_id:
             await self._delete(channel, ev.sticky_message_id)
@@ -748,7 +814,7 @@ class EventEngine:
                 return
             logger.warning("Embeds refused in %s (give the bot Embed Links); posting the panel as text", ev.channel_id)
             self._text_panels.add(ev.channel_id)
-            await self._repost(ev, channel)
+            await self._repost(ev, channel, initial=initial)
             return
         except discord.HTTPException:
             logger.exception("Couldn't post event panel in %s", ev.channel_id)
@@ -828,7 +894,7 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
         if not engine.is_admin(interaction.user):
             await interaction.response.send_message("Only the event admin can use these commands.", ephemeral=True)
             return True
-        if interaction.channel_id not in engine.cfg.channel_ids:
+        if interaction.channel_id not in engine.cfg.event_channel_ids:
             await interaction.response.send_message("Daily events aren't set up in this channel.", ephemeral=True)
             return True
         return False
@@ -852,6 +918,47 @@ def build_command_group(engine: EventEngine) -> app_commands.Group:
         else:
             text = "Couldn't start an event. Check the bot logs."
         await interaction.followup.send(text, ephemeral=True)
+
+    @group.command(name="december", description="December test channel only: start an event hosted by a December visitor.")
+    @app_commands.describe(
+        guest="Which visitor: pick one, or type a day number like 25",
+        kind="Which event to run (random if left empty)",
+    )
+    @app_commands.choices(kind=[app_commands.Choice(name=f.label, value=f.name) for f in FORMATS.values()])
+    async def december(interaction: discord.Interaction, guest: str, kind: app_commands.Choice[str] | None = None) -> None:
+        if await refuse(interaction):
+            return
+        if not engine.cfg.is_test_only(interaction.channel_id):
+            await interaction.response.send_message(
+                "December visitors only work in the December test channel for now.", ephemeral=True)
+            return
+        chosen = await asyncio.to_thread(event_cast.december_guest, guest)
+        if chosen is None:
+            await interaction.response.send_message(
+                "I couldn't find that visitor. Pick one from the list, or type a day number from 1 to 31 "
+                "(`/event guests` shows the whole schedule).", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        ev = await engine.start_now(interaction.channel_id, kind.value if kind else None, chosen)
+        if ev:
+            text = (f"Started **{FORMATS[ev.format_name].label}** with **{chosen['name']}** "
+                    f"({chosen.get('title', '')}, December {chosen['day']}). "
+                    f"{'AI-written' if ev.script.get('source') == 'ai' else 'Backup'} script.")
+        elif kind and kind.value == "hidden_key":
+            text = "Hidden key needs at least 10 messages from yesterday in this channel."
+        else:
+            text = "Couldn't start an event. Check the bot logs."
+        await interaction.followup.send(text, ephemeral=True)
+
+    @december.autocomplete("guest")
+    async def december_guests(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        needle = current.strip().lower()
+        choices = []
+        for entry in event_cast.load_december():
+            label = f"Dec {entry['day']} · {entry['name']} {entry.get('title', '')}".strip()
+            if not needle or needle in label.lower():
+                choices.append(app_commands.Choice(name=label[:100], value=str(entry["day"])))
+        return choices[:25]
 
     @group.command(name="status", description="Privately show what's running, the schedule, the panel and the creature.")
     async def status(interaction: discord.Interaction) -> None:

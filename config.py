@@ -329,6 +329,8 @@ def optional_config_int(config: dict, name: str) -> int | None:
 
 
 def load_chaos_channels(chaos_config: dict) -> tuple[ChaosChannel, ...]:
+    if not bool(chaos_config.get("enabled", True)):
+        return ()
     channels = []
     default_min = float(chaos_config.get("min_minutes", 15))
     default_max = float(chaos_config.get("max_minutes", 30))

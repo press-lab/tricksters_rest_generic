@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import event_creature as creature
-from event_engine import format_weight, pick_format
+from event_engine import FORMATS, format_weight, pick_format
 from event_formats import Event, Incoming, Press, ReactionIn
 from event_hidden_key import HiddenKey, build_clues
 from event_puzzle import SharedPuzzle, scramble, slide, solved_board
@@ -342,16 +342,16 @@ class RosterTests(unittest.TestCase):
         from event_cast import _NAME, load_roster
 
         roster = load_roster()
-        self.assertEqual(len(roster), 100)
+        self.assertEqual(len(roster), 99)
         names = [g["name"] for g in roster]
-        self.assertEqual(len(set(n.lower() for n in names)), 100, "no duplicate names")
+        self.assertEqual(len(set(n.lower() for n in names)), 99, "no duplicate names")
         regulars = {p.name.lower() for p in settings.personalities}
         for guest in roster:
             self.assertRegex(guest["name"], _NAME)
             self.assertNotIn(guest["name"].lower(), regulars)
             self.assertIn(guest["kind"], ("fictional", "original"))
         kinds = [g["kind"] for g in roster]
-        self.assertEqual((kinds.count("fictional"), kinds.count("original")), (88, 12))
+        self.assertEqual((kinds.count("fictional"), kinds.count("original")), (87, 12))
 
     def test_every_roster_guest_has_a_full_voice_contract(self):
         from event_cast import load_roster, roster_file, roster_guest
@@ -458,8 +458,10 @@ class EngineFeatureTests(EngineBase):
         self.assertIn("closed now", early)
         self.assertIn("next one starts at 9:00 AM", early)
 
-        self.now = self.now.replace(hour=10)
+        self.now = self.now.replace(hour=9, minute=0, second=20)
         self.assertIn("should start within", self.engine.status_text(CHANNEL))
+        self.now = self.now.replace(hour=10)
+        self.assertIn("came online too late", self.engine.status_text(CHANNEL))
 
         ev = await self.engine.start_now(CHANNEL, "raid_boss")
         running = self.engine.status_text(CHANNEL)
@@ -494,6 +496,52 @@ class EngineFeatureTests(EngineBase):
         self.assertEqual(ev.script["character"]["source"], "backup")
         self.assertNotEqual(ev.host.lower(), "krog")
 
+    async def test_every_event_type_resumes_after_a_restart(self):
+        from event_engine import FORMATS
+
+        self.now = self.now.replace(hour=10)
+        for name in FORMATS:
+            if name == "hidden_key":
+                continue
+            ev = await self.engine.start_now(CHANNEL, name)
+            ev.state["_restart_marker"] = name
+            self.store.save(ev)
+            panel = ev.sticky_message_id
+
+            self.engine = self.make_engine()  # a fresh bot process reading the same saved state
+            resumed = self.engine.active(CHANNEL)
+            self.assertEqual((resumed.id, resumed.format_name, resumed.host), (ev.id, name, ev.host))
+            self.assertEqual(resumed.state["_restart_marker"], name, f"{name} kept its progress")
+            self.assertEqual(resumed.sticky_message_id, panel, f"{name} kept its panel")
+            await self.engine.tick(CHANNEL)
+            self.assertEqual(self.engine.active(CHANNEL).id, ev.id, f"{name} wasn't replaced by a new event")
+
+    async def test_restart_after_midnight_closes_old_day_and_waits(self):
+        from datetime import time as clock_time
+
+        self.cfg = dataclasses.replace(self.cfg, open_time=clock_time(0, 0))
+        self.engine = self.make_engine()
+        self.now = datetime(2026, 10, 29, 16, 0, tzinfo=PACIFIC)
+        ev = await self.engine.start_now(CHANNEL, "visitor")
+        self.engine = self.make_engine()
+        self.now = datetime(2026, 10, 30, 8, 0, tzinfo=PACIFIC)  # bot was off over midnight
+        await self.engine.tick(CHANNEL)
+        self.assertIsNone(self.engine.active(CHANNEL), "yesterday's event closed, no new one mid-morning")
+        self.assertTrue(any(isinstance(s, str) and s.startswith("🌙") for s in self.channel.sent), "recap posted")
+        self.assertEqual(self.store.recent(CHANNEL, 1)[0].id, ev.id)
+
+    async def test_late_start_up_waits_for_midnight(self):
+        from datetime import time as clock_time
+
+        self.engine.cfg = dataclasses.replace(self.cfg, open_time=clock_time(0, 0))
+        self.now = datetime(2026, 10, 29, 16, 7, tzinfo=PACIFIC)
+        await self.engine.tick(CHANNEL)
+        self.assertIsNone(self.engine.active(CHANNEL), "no event when the bot starts mid-day")
+        self.assertIn("came online too late", self.engine.status_text(CHANNEL))
+        self.now = datetime(2026, 10, 30, 0, 0, 20, tzinfo=PACIFIC)
+        await self.engine.tick(CHANNEL)
+        self.assertIsNotNone(self.engine.active(CHANNEL), "starts at midnight")
+
     async def test_turned_off_formats_stay_out_of_rotation(self):
         self.engine.cfg = dataclasses.replace(self.cfg, disabled_formats=frozenset({"raid_boss", "shared_puzzle"}))
         self.now = self.now.replace(hour=10)
@@ -519,7 +567,7 @@ class EngineFeatureTests(EngineBase):
 
         self.engine._roster = load_roster
         text = self.engine.guests_text(CHANNEL)
-        self.assertIn("**Rotation:** 100 guests in a fixed order", text)
+        self.assertIn("**Rotation:** 99 guests in a fixed order", text)
         self.assertIn("Next up is #1.", text)
         self.assertNotIn("Missing personality files", text)
         self.assertIn(rotation(load_roster())[0]["name"], text)
@@ -564,6 +612,35 @@ class EngineFeatureTests(EngineBase):
         await self.engine.handle_reaction(CHANNEL, ev.script["key"], 5, "Ana", "🔑")
         self.assertEqual(ev.state["found_by"], "Ana")
         self.assertTrue(any(isinstance(s, str) and "found the key" in s for s in self.channel.sent))
+
+        panel_id = ev.sticky_message_id
+        sent_count = len(self.channel.sent)
+        # A solved hunt still updates its existing panel, but never bumps it.
+        for _ in range(self.cfg.sticky_min_messages):
+            await self.say(9, "ordinary channel conversation")
+        self.clock += 601
+        await self.engine.tick(CHANNEL)
+        self.assertEqual(ev.sticky_message_id, panel_id)
+        self.assertIn(panel_id, self.channel.edits)
+        self.assertEqual(len(self.channel.sent), sent_count)
+
+        # Saved completion must also suppress reposts after a restart.
+        self.engine = self.make_engine()
+        self.channel.gone.add(ev.script["key"])
+        for _ in range(self.cfg.sticky_min_messages):
+            await self.say(9, "ordinary channel conversation")
+        self.clock += 601
+        await self.engine.tick(CHANNEL)
+        restored = self.engine.active(CHANNEL)
+        self.assertEqual(restored.sticky_message_id, panel_id)
+        self.assertEqual(len(self.channel.sent), sent_count)
+        self.assertIsNone(FORMATS["hidden_key"].watched_message(restored))
+        self.assertIn("hunt is complete", FORMATS["hidden_key"].character_context(restored, restored.host))
+
+        # A missing completed panel must not be recreated either.
+        restored.sticky_message_id = None
+        await self.engine.tick(CHANNEL)
+        self.assertEqual(len(self.channel.sent), sent_count)
 
     async def test_deleted_key_message_moves_the_key(self):
         yesterday = datetime(2026, 10, 23, 15, 0, tzinfo=PACIFIC)

@@ -67,7 +67,8 @@ def load_roster(path: Path = ROSTER_PATH) -> list[dict]:
 
 
 def roster_file(entry: dict, directory: Path = ROSTER_DIR) -> Path:
-    return directory / f"{entry['name'].lower()}.txt"
+    """A guest's personality file: <name lowercased>.txt unless the entry names another (`file`)."""
+    return directory / entry.get("file", f"{entry['name'].lower()}.txt")
 
 
 def roster_guest(entry: dict, directory: Path = ROSTER_DIR) -> dict | None:
@@ -94,7 +95,29 @@ def roster_guest(entry: dict, directory: Path = ROSTER_DIR) -> dict | None:
         guest["full_name"] = full_name
     if entry.get("source"):
         guest["source_work"] = entry["source"]
+    if entry.get("day"):
+        guest["season"] = "december"
+        guest["day"] = int(entry["day"])
     return guest
+
+
+DECEMBER_PATH = ROSTER_PATH.with_name("december.toml")
+
+
+def load_december(path: Path = DECEMBER_PATH) -> list[dict]:
+    """The 31 December visitors in calendar order (each entry has a `day`). Empty if there's no file."""
+    return sorted(load_roster(path), key=lambda entry: int(entry["day"]))
+
+
+def december_guest(query: str, entries: list[dict] | None = None, directory: Path = ROSTER_DIR) -> dict | None:
+    """A December visitor by day number ("25") or name ("Santa"). None if there's no match or no file."""
+    entries = load_december() if entries is None else entries
+    text = str(query).strip().lower()
+    if text.isdigit():
+        entry = next((e for e in entries if int(e["day"]) == int(text)), None)
+    else:
+        entry = next((e for e in entries if e["name"].lower() == text), None)
+    return roster_guest(entry, directory) if entry else None
 
 
 def rotation(roster: list[dict]) -> list[dict]:

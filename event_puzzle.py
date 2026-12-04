@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import random
 
-from event_formats import Button, ButtonResult, Event, Format, Outcome, Panel, Press, clean_line, speech_prompt
+from event_formats import (
+    Button, ButtonResult, Event, Format, Outcome, Panel, Press, clean_line, season_note, speech_prompt,
+)
 
 SIZES = (3, 4, 5)
 KEYCAPS = {0: "⬛", 1: "1️⃣", 2: "2️⃣", 3: "3️⃣", 4: "4️⃣", 5: "5️⃣", 6: "6️⃣", 7: "7️⃣", 8: "8️⃣"}
@@ -82,7 +84,8 @@ class SharedPuzzle(Format):
     def ai_prompt(self, host: str, profile: str, script: dict, recent_scripts: list[dict]) -> str:
         return speech_prompt(host, profile, (
             f"In a Discord channel game, {host} has scrambled a sliding tile puzzle and is challenging the whole "
-            "channel to solve it together by pressing buttons. Every time they solve it, a bigger one appears."
+            "channel to solve it together by pressing buttons. Every time they solve it, a bigger one appears. "
+            + season_note(script).strip()
         ))
 
     def apply_ai(self, script: dict, data: dict) -> dict:

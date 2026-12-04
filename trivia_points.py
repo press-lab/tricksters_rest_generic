@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass
@@ -110,15 +109,10 @@ class Points:
         self.bank = bank
         self.offset = week_reset_utc_offset_hours
         self._lock = threading.Lock()
-        with self._connect() as conn:
+        with self.bank._connect() as conn:
             conn.executescript(_SCHEMA)
         if self.bank.get_meta("scoring_version") != SCORING_VERSION:
             self.rebuild()
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.bank.db_path, timeout=10)
-        conn.row_factory = sqlite3.Row
-        return conn
 
     # ------------------------------------------------------------ awarding
     def _last_award(self, conn, before: float) -> tuple[int | None, int]:
@@ -146,14 +140,14 @@ class Points:
         """Round-end listener: score a win the moment it happens."""
         if result.outcome != "correct" or result.winner_id is None:
             return None
-        with self._lock, self._connect() as conn:
+        with self._lock, self.bank._connect() as conn:
             row = conn.execute("SELECT started_by_id FROM rounds WHERE id = ?", (result.round_id,)).fetchone()
             started_by = row["started_by_id"] if row else None
             return self._insert(conn, result.round_id, result.channel_id, result.winner_id, result.winner_name,
                                 started_by, result.hints_used, time.time())
 
     def award_for(self, round_id: int) -> Award | None:
-        with self._connect() as conn:
+        with self.bank._connect() as conn:
             r = conn.execute("SELECT * FROM scores WHERE round_id = ?", (round_id,)).fetchone()
         if r is None:
             return None
@@ -162,7 +156,7 @@ class Points:
 
     def rebuild(self) -> int:
         """Recompute every score from round history (first run, or after the rules change)."""
-        with self._lock, self._connect() as conn:
+        with self._lock, self.bank._connect() as conn:
             conn.execute("DELETE FROM scores")
             rounds = conn.execute(
                 """SELECT id, channel_id, winner_id, winner_name, started_by_id, hints_used, ended_at
@@ -186,7 +180,7 @@ class Points:
 
     def leaderboard(self, period: str = "week", limit: int = 10) -> list[tuple[str, int, int]]:
         since = self.week_start() if period == "week" else 0
-        with self._connect() as conn:
+        with self.bank._connect() as conn:
             rows = conn.execute(
                 """SELECT user_id, SUM(points) AS pts, COUNT(*) AS wins,
                           (SELECT user_name FROM scores s2 WHERE s2.user_id = s.user_id
@@ -199,7 +193,7 @@ class Points:
 
     def player(self, user_id) -> dict:
         week = self.week_start()
-        with self._connect() as conn:
+        with self.bank._connect() as conn:
             def total(since):
                 r = conn.execute(
                     "SELECT COALESCE(SUM(points), 0), COUNT(*) FROM scores WHERE user_id = ? AND awarded_at >= ?",
